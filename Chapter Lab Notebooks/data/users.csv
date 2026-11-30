@@ -1,0 +1,26 @@
+user_id,role,department,usual_country,devices,account_type
+userid101,Financial Analyst,Finance,IN,device-000,user
+userid102,Site Reliability Engineer,Platform,GB,device-001,user
+userid103,Account Executive,Sales,ZA,device-002,user
+userid104,HR Partner,People,IN,device-003,user
+userid105,Software Engineer,Engineering,ZA,device-004,user
+userid106,Support Specialist,Support,RO,device-005,user
+userid109,Financial Analyst,Finance,SG,device-008,user
+userid110,Site Reliability Engineer,Platform,NL,device-009,user
+userid111,Account Executive,Sales,ZA,device-010,user
+userid112,HR Partner,People,GB,device-011,user
+userid113,Software Engineer,Engineering,GB,device-012,user
+userid114,Support Specialist,Support,FR,device-013,user
+userid115,Financial Analyst,Finance,GB,device-014,user
+userid116,Site Reliability Engineer,Platform,JP,device-015,user
+userid117,Account Executive,Sales,US,device-016,user
+userid118,HR Partner,People,ZA,laptop-0118,user
+userid119,Software Engineer,Engineering,ZA,device-018,user
+userid120,Support Specialist,Support,SG,device-019,user
+userid121,Financial Analyst,Finance,US,device-020,user
+userid122,Site Reliability Engineer,Platform,ZA,device-021,user
+userid123,Account Executive,Sales,US,laptop-0123,user
+userid124,HR Partner,People,ZA,device-022,user
+userid125,Software Engineer,Engineering,ZA,device-023,user
+userid126,Support Specialist,Support,ZA,laptop-0126,user
+userid131,IT Administrator,IT,US,laptop-0131,admin

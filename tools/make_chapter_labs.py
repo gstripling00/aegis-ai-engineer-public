@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Split the Part I Workbench notebook into one self-contained lab per chapter.
+
+Usage: python3 tools/make_chapter_labs.py [notebooks/part1_one_agent.ipynb] ["Chapter Lab Notebooks"]
+
+Writes "Chapter Lab Notebooks/chNN_<slug>.ipynb" for Chapters 1 to 6, and start/chNN_start.py, plus a copy of the data and config files the labs fetch, for
+Chapters 2 to 6. A start file holds the code cells of every earlier chapter, in order, so a
+lab can rebuild Aegis as it stood at the end of the previous chapter without making a single
+model call. Each lab pins its start file by SHA-256 and refuses to run a file that changed.
+
+The Part I notebook stays the source of truth. Rerun this script after any make_lab_N.py
+change, and commit the labs and start files together.
+"""
+import copy
+import hashlib
+import re
+import shutil
+import sys
+import urllib.parse
+from pathlib import Path
+
+import nbformat as nbf
+
+SRC = Path(sys.argv[1] if len(sys.argv) > 1 else "notebooks/part1_one_agent.ipynb")
+LAB_DIR = "Chapter Lab Notebooks"                  # the folder learners open; everything a lab needs is inside
+OUT = Path(sys.argv[2] if len(sys.argv) > 2 else LAB_DIR)
+URL_DIR = urllib.parse.quote(LAB_DIR)               # "Chapter%20Lab%20Notebooks" in a raw GitHub URL
+
+# The labs read their data and config from inside the folder, not from the repo root.
+REWRITES = [
+    ('{EVIDENCE_REF}/data")', '{EVIDENCE_REF}/' + URL_DIR + '/data")'),
+    ('{EVIDENCE_REF}/config")', '{EVIDENCE_REF}/' + URL_DIR + '/config")'),
+    ('{EVIDENCE_REF}:data/', '{EVIDENCE_REF}:' + LAB_DIR + '/data/'),
+]
+ASSETS = [  # repo files the labs fetch at run time (found by logging every request in an offline run)
+    "data/ip_reputation.csv", "data/login_history.csv", "data/auth_events.csv", "data/users.csv",
+    "data/golden/retrieval_v1.jsonl", "data/knowledge",
+    "config/instructions/base.md", "config/instructions/triage.md", "config/instructions/investigation.md",
+    "config/skills/credential-attack-triage/SKILL.md",
+    "config/skills/investigate-suspicious-login/SKILL.md",
+    "config/skills/investigate-suspicious-login/SKILL-1.1.md",
+]
+applied = {old: 0 for old, _ in REWRITES}
+
+def rewrite(text: str) -> str:
+    for old, new in REWRITES:
+        applied[old] += text.count(old)
+        text = text.replace(old, new)
+    return text
+REPO_RAW = "https://raw.githubusercontent.com/gstripling00/aegis-ai-engineer-public/main"
+
+CHAPTERS = {  # number: (title, file slug)
+    1: ("Building an AI Agent from First Principles", "first_principles"),
+    2: ("Connecting Agents to Data and Systems", "data_and_systems"),
+    3: ("Engineering Agent Instructions Part I", "agent_instructions"),
+    4: ("Engineering Agent Context", "agent_context"),
+    5: ("Engineering Agent Memory", "agent_memory"),
+    6: ("Agentic RAG with LangGraph", "agentic_rag_langgraph"),
+}
+FRESH_DB_FROM = 6  # from Chapter 6 on, each lab rebuilds the incident store in its own file
+
+
+def is_setup(cell) -> bool:
+    """Install cells: shell commands and pip. They never go into a start file."""
+    lines = [l.strip() for l in cell.source.splitlines() if l.strip() and not l.strip().startswith("#")]
+    return any(l.startswith(("!", "%pip", "%%")) for l in lines)
+
+
+nb = nbf.read(SRC, as_version=4)
+starts = [i for i, c in enumerate(nb.cells) if c.cell_type == "markdown" and re.match(r"# Chapter \d+\b", c.source)]
+bounds = {int(re.match(r"# Chapter (\d+)", nb.cells[i].source).group(1)): i for i in starts}
+order = sorted(bounds)
+sections = {n: nb.cells[bounds[n]: (bounds[order[k + 1]] if k + 1 < len(order) else len(nb.cells))]
+            for k, n in enumerate(order)}
+
+# Chapter 1's Step 0 starts Ollama and pulls Gemma; every lab needs it.
+ch1 = sections[1]
+setup_i = next(i for i, c in enumerate(ch1) if c.cell_type == "code" and is_setup(c))
+SETUP_MD = nbf.v4.new_markdown_cell(
+    "## Setup: Start Gemma (Colab)\n\nThis is Chapter 1's Step 0. It installs Ollama, starts it, and pulls "
+    "`gemma4:e4b`. If this runtime already ran an earlier lab, the pull finishes in seconds. Running locally "
+    "with Ollama already started? Skip this cell.")
+SETUP_CODE = copy.deepcopy(ch1[setup_i])
+SETUP_CODE.outputs, SETUP_CODE.execution_count = [], None
+
+(OUT / "start").mkdir(parents=True, exist_ok=True)
+written = []
+for n, (title, slug) in CHAPTERS.items():
+    cells = [copy.deepcopy(c) for c in sections[n]]
+    for c in cells:
+        if c.cell_type == "code":
+            c.outputs, c.execution_count = [], None
+            c.source = rewrite(c.source)
+    head = cells[0].source.split("\n", 1)
+    cells[0].source = f"# Chapter {n} Lab: {title}" + ("\n" + head[1] if len(head) > 1 else "")
+
+    if n > 1:
+        prior = [c for m in order if m < n for c in sections[m] if c.cell_type == "code" and not is_setup(c)]
+        body = rewrite("\n\n".join(c.source.rstrip() for c in prior))
+        start = (f'"""Aegis as it stands at the end of Chapter {n - 1}.\n\n'
+                 f"Generated by tools/make_chapter_labs.py from {SRC.as_posix()}: the code cells of "
+                 f"Chapters 1 to {n - 1}, in order, without install cells. Do not edit; rerun the generator.\n"
+                 '"""\n\n' + body + "\n")
+        start_path = OUT / "start" / f"ch{n:02d}_start.py"
+        start_path.write_text(start, encoding="utf-8")
+        digest = hashlib.sha256(start.encode("utf-8")).hexdigest()
+        written.append(start_path)
+
+        fresh_db = (f'\nos.environ["AEGIS_LAB_DB"] = "aegis_ch{n:02d}_lab.db"          # this lab\'s own store\n'
+                    f'Path(os.environ["AEGIS_LAB_DB"]).unlink(missing_ok=True)       # start from a known state\n'
+                    if n >= FRESH_DB_FROM else "")
+        catch_md = nbf.v4.new_markdown_cell(
+            f"## Catch up: Aegis at the end of Chapter {n - 1}\n\n"
+            f"Each chapter's lab stands on its own. This cell rebuilds everything the earlier chapters built, "
+            f"by running their code from `start/ch{n:02d}_start.py` in this folder. It makes no model calls, so it takes "
+            f"seconds, and its output is hidden. Like the instruction files in Chapter 3, the start file is "
+            f"pinned by its SHA-256 hash, and the cell refuses to run a file that changed."
+            + (f"\n\nThis lab keeps its incident store in `aegis_ch{n:02d}_lab.db`, rebuilt from scratch each "
+               f"time, so the Chapter {n - 1} lab's database is left alone." if fresh_db else ""))
+        catch_code = nbf.v4.new_code_cell(
+            f"# --- Catch up: Aegis at the end of Chapter {n - 1} ---\n"
+            "import hashlib, os, urllib.parse, urllib.request\n"
+            "from pathlib import Path\n"
+            "from IPython.utils.capture import capture_output\n\n"
+            f'START = "{LAB_DIR}/start/ch{n:02d}_start.py"\n'
+            f'START_SHA256 = "{digest}"\n'
+            f'REPO_URL = os.environ.get("AEGIS_REPO_URL", "{REPO_RAW}")\n\n'
+            f"local = next((p for p in (Path(START), Path(START).relative_to(\"{LAB_DIR}\")) if p.exists()), None)\n"
+            "if local:                                         # a clone of the repo\n"
+            "    code = local.read_text(encoding=\"utf-8\")\n"
+            "else:                                             # Colab: fetch it from the repo\n"
+            "    url = f\"{REPO_URL}/{urllib.parse.quote(START)}\"          # the folder name has spaces\n"
+            "    with urllib.request.urlopen(url, timeout=30) as response:\n"
+            "        code = response.read().decode(\"utf-8\")\n"
+            "if hashlib.sha256(code.encode(\"utf-8\")).hexdigest() != START_SHA256:\n"
+            "    raise RuntimeError(f\"{START} does not match this lab. Use the notebook and start file from the same commit.\")\n"
+            + fresh_db +
+            "\nsaved = {k: os.environ.get(k) for k in (\"OLLAMA_HOST\", \"OLLAMA_URL\")}\n"
+            "os.environ[\"OLLAMA_HOST\"] = os.environ[\"OLLAMA_URL\"] = \"http://127.0.0.1:9\"   # no model calls while catching up\n"
+            "try:\n"
+            "    with capture_output() as catch_up_log:\n"
+            "        exec(compile(code, START, \"exec\"), globals())\n"
+            "finally:\n"
+            "    for k, v in saved.items():\n"
+            "        if v is None:\n"
+            "            os.environ.pop(k, None)\n"
+            "        else:\n"
+            "            os.environ[k] = v\n"
+            "if \"OLLAMA_URL\" in globals():                     # point Chapter 5's adapter back at the real server\n"
+            "    OLLAMA_URL = os.environ.get(\"OLLAMA_URL\", \"http://localhost:11434\")\n"
+            "    if ollama_has(AEGIS_MODEL):\n"
+            "        local_model = OllamaModel(AEGIS_MODEL)\n"
+            f"print(f\"Caught up to the end of Chapter {n - 1}. Start file sha {{START_SHA256[:12]}}.\")")
+        catch_code.metadata["cellView"] = "form"
+        cells = [cells[0], SETUP_MD, copy.deepcopy(SETUP_CODE), catch_md, catch_code] + cells[1:]
+
+    lab = nbf.v4.new_notebook()
+    lab.metadata = copy.deepcopy(nb.metadata)
+    lab.cells = cells
+    nbf.validate(lab)
+    path = OUT / f"ch{n:02d}_{slug}.ipynb"
+    nbf.write(lab, path)
+    written.append(path)
+
+assert all(applied.values()), f"a rewrite found nothing to change: {applied}"
+for asset in ASSETS:                                 # copy the data and config the labs fetch
+    src, dst = Path(asset), OUT / asset
+    if src.is_dir():
+        shutil.copytree(src, dst, dirs_exist_ok=True)
+    else:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    written.append(dst)
+
+for p in written:
+    print(p)

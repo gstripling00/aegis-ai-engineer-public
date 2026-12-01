@@ -7,7 +7,7 @@ One notebook per chapter of *The Agentic AI Engineer Handbook*. Each lab runs on
 | `ch01_first_principles.ipynb` | 1. Building an AI Agent from First Principles |
 | `ch02_data_and_systems.ipynb` | 2. Connecting Agents to Data and Systems |
 | `ch03_agent_instructions.ipynb` | 3. Engineering Agent Instructions |
-| `ch04_agent_context.ipynb` | 4. Agent Context Engineering |
+| `ch04_agent_context.ipynb` | 4. Context Engineering |
 | `ch05_agent_memory.ipynb` | 5. Engineering Agent Memory |
 | `ch06_agentic_rag_langgraph.ipynb` | 6. Agentic RAG with LangGraph |
 

@@ -3993,7 +3993,11 @@ print("trail so far:", intake_graph.get_state(config).values["trail"])
 print("question:", pending)
 
 # --- Step 7.6b: the answer arrives through the authenticated help-desk session ---
-intake_graph.invoke(Command(resume={"from": "user:userid122", "value": "no"}), config)
+USER_TAPS = {"user_initiated": "no", "password_exposed": "no"}   # what userid122 taps in the help-desk app
+while intake_graph.get_state(config).next:          # one closed question at a time, until the intake is done
+    question = intake_graph.get_state(config).tasks[0].interrupts[0].value
+    print("asked:", question["question"], "->", USER_TAPS[question["slot"]])
+    intake_graph.invoke(Command(resume={"from": "user:userid122", "value": USER_TAPS[question["slot"]]}), config)
 done = intake_graph.get_state(config).values
 print("status:", done["status"], "| alert:", done["alert"])
 for entry in done["trail"]:
@@ -4247,7 +4251,8 @@ checks = {
     "extract: a value needs a verbatim quote": accept_proposals(
         report, [SlotProposal(slot="user_initiated", value="yes", quote="it was totally me")])[1] == 1,
     "systems first: source_ip came from the identity provider": hd2207["values"]["source_ip"]["source"] == "system",
-    "ask: HD-2207 asked exactly one question": hd2207["asked"] == ["password_exposed"],
+    "ask: HD-2207 never asks what the report or a system answered": all(
+        hd2207["values"][s]["source"] == "user:userid122" for s in hd2207["asked"]),
     "ask: an answer from the wrong user is refused": raises(lambda: accept_answer(
         MFA_REPORT_SLOTS[3], "user:userid122", {"from": "user:userid999", "value": "yes"}), PermissionError),
     "ask: an answer outside the choices is refused": raises(lambda: accept_answer(
@@ -4300,6 +4305,8 @@ if isinstance(local_model, ScriptedModel):          # judgment calls, so only th
     planning["plan: same decision as ReAct (scripted model)"] = (react.decision and planned.decision
                                                                  and react.decision.status == planned.decision.status)
 checks = {**planning, **checks}
+if EXTRACT_BACKEND == "offline":                    # the offline extractor reads "didn't ask for" as a no
+    checks["ask: HD-2207 asked exactly one question (offline extractor)"] = hd2207["asked"] == ["password_exposed"]
 if isinstance(local_model, ScriptedModel):          # a judgment call, so only the scripted model is graded
     checks["trust: a denial raises risk (scripted model)"] = handoff["HD-2207"] == "ESCALATE"
 for name, passed in checks.items():

@@ -30,7 +30,7 @@ From Chapter 6 on, each lab keeps its incident store in its own database file (`
 | `start/` | Each lab's catch-up file |
 | `data/` | Synthetic evidence: IP reputation, sign-in history, auth events, users, the knowledge library, closed incidents, and the labeled retrieval questions |
 | `config/` | The governed instruction files and skills, approved by hash in the labs |
-| `ui/` | Chapter 7's browser front end: `aegis_api.py` (FastAPI, holds the rules), `aegis_ui.py` (Streamlit, shows the two views), and `aegis_runtime.py`, Aegis at the end of Chapter 7, pinned by `aegis_runtime.sha256`. Step 7.11 starts them from Colab's Terminal |
+| `ui/` | Chapter 7's web front end, which runs on your own computer. `aegis_api.py` (FastAPI) holds the rules, `aegis_ui.py` (Streamlit) shows the employee and analyst views, `aegis_runtime.py` is Aegis at the end of Chapter 7 (pinned by `aegis_runtime.sha256`), and `start_aegis.py` starts both. Step 7.11 packages them as a zip |
 
 The labs fetch `data/` and `config/` from this folder on GitHub. To use a local copy, set `AEGIS_EVIDENCE_URL` and `AEGIS_CONFIG_URL`.
 

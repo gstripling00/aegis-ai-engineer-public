@@ -56,6 +56,9 @@ else:                                              # Colab: fetch them from the 
 
 print("UI files are in", UI_DIR)
 print("\\nOpen the Terminal and run these commands:\\n")
+for name in ("AEGIS_REPO_URL", "AEGIS_CONFIG_URL", "AEGIS_EVIDENCE_URL"):   # the Terminal doesn't see this notebook's settings
+    if os.environ.get(name):
+        print(f'export {name}="{os.environ[name]}"')
 print(f'cd "{UI_DIR}"')
 print("uvicorn aegis_api:app --host 127.0.0.1 --port 8000 > api.log 2>&1 &")
 print("streamlit run aegis_ui.py --server.port 8501 --server.headless true")
@@ -63,7 +66,7 @@ print("streamlit run aegis_ui.py --server.port 8501 --server.headless true")
     md("""
 ### Start the API and the UI in the Terminal
 
-In Colab, open the Terminal (the terminal icon at the bottom of the left sidebar). Paste the three commands the cell above printed. They do this:
+In Colab, open the Terminal (the terminal icon at the bottom of the left sidebar). Paste the commands the cell above printed. If the notebook reads its files from somewhere other than the main branch, they start with `export` lines that point the Terminal to the same place. The rest do this:
 
 1. `cd` moves into the folder with the UI files.
 2. `uvicorn aegis_api:app ... &` starts the API in the background and writes its log to `api.log`. It loads Aegis, which takes about ten seconds.

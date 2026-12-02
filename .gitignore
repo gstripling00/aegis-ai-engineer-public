@@ -1,0 +1,13 @@
+signin_ALT-1003.png
+aegis_ch5_lab.db
+aegis_part2_lab.db
+idp_sim.db
+*.egg-info/
+__pycache__/
+.pytest_cache/
+
+# Chapter 7 UI: written at run time
+ui_sessions.json
+aegis_ui.db*
+api.log
+aegis_ch07_lab.db*

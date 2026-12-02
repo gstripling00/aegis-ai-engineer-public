@@ -1,6 +1,6 @@
-"""Step 7.11 in notebooks/part1_one_agent.ipynb: run the Chapter 7 UI on your own computer.
+"""Step 7.11 in notebooks/part1_one_agent.ipynb: start the Chapter 7 UI from Colab and open it in its own tab.
 
-Replaces any earlier Step 7.11 (the Colab Terminal version) and inserts it after Step 7.10. Code cells
+Replaces any earlier Step 7.11 and inserts it after Step 7.10. Code cells
 start with '# --- Step 7.11' so make_chapter_labs.py leaves them out of ui/aegis_runtime.py.
 """
 import json
@@ -29,20 +29,21 @@ Until now, every conversation happened in a notebook cell. Here Aegis becomes a 
 - **The API** (`aegis_api.py`, FastAPI) loads Aegis as it stands at the end of this chapter and holds every rule. It decides who may see which events, who may answer which question, and when an answer is accepted, and it streams each run's events as they happen.
 - **The UI** (`aegis_ui.py`, Streamlit) holds no rules. It shows what the API sends the person who is signed in, and sends back what they click.
 
-The browser only ever talks to the UI, and the UI talks to the API on the same machine. So if the UI shows an employee something they shouldn't see, that's a bug in the API, not in the page.
+The browser only ever talks to the UI, and the UI talks to the API inside this runtime. So if the UI shows an employee something they shouldn't see, that's a bug in the API, not in the page.
 
-A web application runs where a browser can reach it, so this step runs on your own computer, not in Colab. The cell below packages the two programs, Aegis itself (`aegis_runtime.py`, pinned by its hash like the start file), and a launcher, and downloads them as `aegis_ui.zip`.
+Both programs run here in Colab, started by the cells below. Colab gives the UI its own web address, and you open it in a new browser tab like any other website.
 """),
     code("""
-# --- Step 7.11a: package the UI for your computer ---
-import json, os, shutil, urllib.parse, urllib.request, zipfile
+# --- Step 7.11a: get the UI files ---
+import json, os, shutil, subprocess, sys, urllib.parse, urllib.request
 from pathlib import Path
 
 REPO_URL = os.environ.get("AEGIS_REPO_URL", "https://raw.githubusercontent.com/gstripling00/aegis-ai-engineer-public/main")
-UI_FILES = ["aegis_api.py", "aegis_ui.py", "aegis_runtime.py", "aegis_runtime.sha256",
-            "requirements.txt", "start_aegis.py"]
+UI_FILES = ["aegis_api.py", "aegis_ui.py", "aegis_runtime.py", "aegis_runtime.sha256"]
+subprocess.run([sys.executable, "-m", "pip", "-q", "install", "--root-user-action=ignore",
+                "fastapi", "uvicorn", "streamlit", "requests"], check=True)
 
-UI_DIR = Path("aegis_ui")
+UI_DIR = Path("aegis_ui").resolve()
 shutil.rmtree(UI_DIR, ignore_errors=True)
 UI_DIR.mkdir()
 clone = next((p for p in (Path("Chapter Lab Notebooks/ui"), Path("ui")) if (p / "aegis_api.py").exists()), None)
@@ -53,47 +54,84 @@ for name in UI_FILES:
         url = f"{REPO_URL}/{urllib.parse.quote('Chapter Lab Notebooks/ui/' + name)}"
         with urllib.request.urlopen(url, timeout=30) as response:
             (UI_DIR / name).write_bytes(response.read())
+print("UI files are in", UI_DIR)
+"""),
+    code("""
+# --- Step 7.11b: start the API and the UI ---
+import time
 
-# Where this notebook reads Aegis's files from, so the copy on your computer reads the same ones
-settings = {name: os.environ[name] for name in ("AEGIS_REPO_URL", "AEGIS_CONFIG_URL", "AEGIS_EVIDENCE_URL")
-            if os.environ.get(name)}
-(UI_DIR / "aegis_settings.json").write_text(json.dumps(settings, indent=2))
+for proc in globals().get("AEGIS_SERVERS", []):   # rerun-safe: stop the copies this cell started before
+    proc.terminate()
+    proc.wait(timeout=10)
+AEGIS_SERVERS = []
 
-with zipfile.ZipFile("aegis_ui.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
-    for path in sorted(UI_DIR.iterdir()):
-        bundle.write(path, f"aegis_ui/{path.name}")
-print("Packaged:", ", ".join(sorted(p.name for p in UI_DIR.iterdir())))
-try:
-    from google.colab import files
-    files.download("aegis_ui.zip")                 # your browser saves it to your Downloads folder
-    print("Downloading aegis_ui.zip to your computer.")
-except ImportError:                                # not in Colab
-    print("The package is", Path("aegis_ui.zip").resolve())
+def answering(url):
+    try:
+        with urllib.request.urlopen(url, timeout=2) as response:
+            return response.read()
+    except OSError:
+        return None
+
+if answering("http://127.0.0.1:8000/health") or answering("http://127.0.0.1:8501/_stcore/health"):
+    raise RuntimeError("Something else is using port 8000 or 8501. Restart the runtime, then run Step 7.11 again.")
+
+UI_MODEL = "scripted"                             # "gemma" uses the live model, if Step 0 pulled it
+servers_env = dict(os.environ, AEGIS_UI_MODEL=UI_MODEL)   # the API reads Aegis's files from where this notebook does
+
+try:                                              # Colab: the UI's own https address
+    from google.colab import output
+    UI_URL, UI_HOST = output.eval_js("google.colab.kernel.proxyPort(8501)"), "0.0.0.0"
+except ImportError:                               # not in Colab
+    UI_URL, UI_HOST = "http://localhost:8501", "localhost"
+
+# Streamlit refuses pages from origins it doesn't know. Allow Colab's address, and keep both checks on.
+origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(UI_URL))
+(UI_DIR / ".streamlit").mkdir(exist_ok=True)
+(UI_DIR / ".streamlit" / "config.toml").write_text(
+    "[server]\\nenableCORS = true\\nenableXsrfProtection = true\\n"
+    f"corsAllowedOrigins = [{json.dumps(origin)}]\\n\\n[browser]\\ngatherUsageStats = false\\n")
+
+api = subprocess.Popen([sys.executable, "-m", "uvicorn", "aegis_api:app", "--host", "127.0.0.1", "--port", "8000"],
+                       cwd=UI_DIR, env=servers_env, stdout=open(UI_DIR / "api.log", "w"), stderr=subprocess.STDOUT)
+AEGIS_SERVERS.append(api)
+print("Starting the API. It loads Aegis, which takes about ten seconds.")
+health = {}
+for _ in range(90):
+    if api.poll() is not None:
+        break
+    body = answering("http://127.0.0.1:8000/health")
+    health = json.loads(body) if body else {}
+    if health.get("ready") or health.get("error"):
+        break
+    time.sleep(1)
+if not health.get("ready"):
+    raise RuntimeError(f"The API didn't load Aegis ({health.get('error') or 'it stopped or timed out'}). "
+                       f"Read {UI_DIR / 'api.log'}.")
+
+ui = subprocess.Popen([sys.executable, "-m", "streamlit", "run", "aegis_ui.py", "--server.port", "8501",
+                       "--server.address", UI_HOST, "--server.headless", "true"],
+                      cwd=UI_DIR, env=servers_env, stdout=open(UI_DIR / "ui.log", "w"), stderr=subprocess.STDOUT)
+AEGIS_SERVERS.append(ui)
+for _ in range(30):
+    if answering("http://127.0.0.1:8501/_stcore/health") or ui.poll() is not None:
+        break
+    time.sleep(1)
+if not answering("http://127.0.0.1:8501/_stcore/health"):
+    raise RuntimeError(f"The UI didn't start. Read {UI_DIR / 'ui.log'}.")
+print(f"The API is ready ({health['mode']} model) and the UI is running. Run the next cell to open it.")
+"""),
+    code("""
+# --- Step 7.11c: open Aegis in its own browser tab ---
+from IPython.display import HTML, display
+
+display(HTML(f'<a href="{UI_URL}" target="_blank" rel="noopener" '
+             f'style="font-size:1.2em;font-weight:600">Open Aegis in a new tab</a>'))
+print("Or paste this address into a new tab in the same browser:", UI_URL)
 """),
     md("""
-### Run it on your computer
+The address works only in the browser where you're signed in to Colab, and only while this runtime is running. Both programs keep running in the background while you work. To stop them, choose **Runtime > Disconnect and delete runtime**, or run `for p in AEGIS_SERVERS: p.terminate()` in a new cell. If you'd rather run the UI on your own computer, the `ui` folder in the repository also has a `requirements.txt` and a launcher, `start_aegis.py`.
 
-You need Python 3.11 or later. Unzip `aegis_ui.zip`, open a terminal, and move into the `aegis_ui` folder. On macOS or Linux, run these four commands.
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python start_aegis.py
-```
-
-On Windows, in PowerShell, run these.
-
-```powershell
-py -m venv .venv
-.venv\\Scripts\\Activate.ps1
-pip install -r requirements.txt
-python start_aegis.py
-```
-
-The first two commands create a virtual environment, a private set of packages for this project, so nothing you install touches the rest of your computer. The install takes a few minutes the first time. `start_aegis.py` starts the API, waits while it loads Aegis, starts the UI, and opens `http://localhost:8501` in your browser. Both programs listen only on your own machine, so nobody else on your network can reach them. Leave the terminal open while you work, and press Ctrl+C there to stop both programs.
-
-The API runs the scripted model, so every run gives the results this chapter describes. To use Gemma instead, install Ollama on your computer, run `ollama pull gemma4:e4b`, and start Aegis with `python start_aegis.py --model gemma`.
+The API runs the scripted model, so every run gives the results this chapter describes. To use Gemma, change `UI_MODEL` to `"gemma"` in Step 7.11b and run it again.
 """),
     md("""
 ### Try it

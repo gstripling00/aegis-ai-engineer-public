@@ -154,7 +154,15 @@ for n, (title, slug) in CHAPTERS.items():
             "        local_model = OllamaModel(AEGIS_MODEL)\n"
             f"print(f\"Caught up to the end of Chapter {n - 1}. Start file sha {{START_SHA256[:12]}}.\")")
         catch_code.metadata["cellView"] = "form"
-        cells = [cells[0], SETUP_MD, copy.deepcopy(SETUP_CODE), catch_md, catch_code] + cells[1:]
+        setup = copy.deepcopy(SETUP_CODE)
+        # The start file leaves install cells out, so this lab's setup installs what earlier chapters added
+        # (Chapter 6's LangGraph and sqlite-vec, for example). Chapter 1's packages are already in Step 0.
+        earlier = [l.strip() for m in order if 1 < m < n for c in sections[m] if c.cell_type == "code"
+                   and is_setup(c) for l in c.source.splitlines() if re.match(r"[%!]pip3? install", l.strip())]
+        if earlier:
+            setup.source = setup.source.rstrip() + "\n\n# packages earlier chapters installed, which the catch-up code needs\n" + \
+                "\n".join(dict.fromkeys(earlier)) + "\n"
+        cells = [cells[0], SETUP_MD, setup, catch_md, catch_code] + cells[1:]
 
     lab = nbf.v4.new_notebook()
     lab.metadata = copy.deepcopy(nb.metadata)

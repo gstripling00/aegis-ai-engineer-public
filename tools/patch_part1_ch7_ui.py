@@ -31,7 +31,7 @@ Until now, every conversation happened in a notebook cell. Here Aegis gets two w
 
 The browser only ever talks to the UI, and the UI talks to the API inside this machine. So if the UI shows an employee something they shouldn't see, that's a bug in the API, not in the page.
 
-You start both programs from Colab's Terminal, because a cell that runs a server never finishes. Three cells do the rest: one gets the files, one checks the API, and one opens the UI in its own browser tab.
+You start both programs from Colab's Terminal, because a cell that runs a server never finishes. Three cells do the rest: one gets the files, one checks the API, and one shows the UI in this notebook. If you used Run all, Steps 7.11b and 7.11c ran before the servers did; run them again after the Terminal step.
 """),
     code("""
 # --- Step 7.11a: get the UI files ---
@@ -61,7 +61,8 @@ for name in ("AEGIS_REPO_URL", "AEGIS_CONFIG_URL", "AEGIS_EVIDENCE_URL"):   # th
         print(f'export {name}="{os.environ[name]}"')
 print(f'cd "{UI_DIR}"')
 print("uvicorn aegis_api:app --host 127.0.0.1 --port 8000 > api.log 2>&1 &")
-print("streamlit run aegis_ui.py --server.port 8501 --server.headless true")
+print("streamlit run aegis_ui.py --server.port 8501 --server.headless true "
+      "--server.enableCORS false --server.enableXsrfProtection false")
 """),
     md("""
 ### Start the API and the UI in the Terminal
@@ -74,7 +75,7 @@ In Colab, open the Terminal (the terminal icon at the bottom of the left sidebar
 
 The API runs the scripted model, so every run gives the results this chapter describes. To use Gemma instead, start the API with `AEGIS_UI_MODEL=gemma uvicorn aegis_api:app --host 127.0.0.1 --port 8000 > api.log 2>&1 &`. Gemma must be running (Step 0).
 
-If the UI page stays blank in the next step, stop Streamlit with Ctrl+C and start it again with two more flags: `streamlit run aegis_ui.py --server.port 8501 --server.headless true --server.enableCORS false --server.enableXsrfProtection false`.
+Colab shows the UI inside the notebook through its own proxy, so the Streamlit command turns off two browser checks (`enableCORS` and `enableXsrfProtection`) that the proxy would otherwise trip. That's fine for a lab on synthetic data. A production deployment keeps them on and puts the UI behind your single sign-on.
 """),
     code("""
 # --- Step 7.11b: check that the API is up ---
@@ -92,14 +93,22 @@ except OSError:
           "wait about ten seconds, and run this cell again. Its log is api.log in the UI folder.")
 """),
     code("""
-# --- Step 7.11c: open the UI in its own browser tab ---
+# --- Step 7.11c: show the UI ---
+import urllib.request
+
 try:
-    from google.colab import output
-    from google.colab.output import eval_js
-    output.serve_kernel_port_as_window(8501, anchor_text="Open Aegis (port 8501)")
-    print("If the link above doesn't open, use this address:", eval_js("google.colab.kernel.proxyPort(8501)"))
-except ImportError:                               # not in Colab
-    print("Open http://localhost:8501 in your browser.")
+    urllib.request.urlopen("http://127.0.0.1:8501/_stcore/health", timeout=5)
+    running = True
+except OSError:
+    running = False
+    print("The UI isn't running yet. Start it in the Terminal (Step 7.11a printed the commands), "
+          "then run this cell again.")
+if running:
+    try:
+        from google.colab import output           # Colab: show it in this notebook, through Colab's proxy
+        output.serve_kernel_port_as_iframe(8501, height=900)
+    except ImportError:                           # not in Colab
+        print("Open http://localhost:8501 in your browser.")
 """),
     md("""
 ### Try it

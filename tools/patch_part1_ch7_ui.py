@@ -136,13 +136,69 @@ The API runs the scripted model, so every run gives the results this chapter des
     md("""
 ### Try it
 
-The **Signed in as** menu in the sidebar picks whose credentials the UI presents. It stands in for your company's single sign-on, and the API checks the credentials on every request. Work through three cases, switching people as you go.
+The **Signed in as** menu in the sidebar picks whose credentials the UI presents. It stands in for your company's single sign-on, and the API checks the credentials on every request. Below it, the **Lab checklist** ticks itself off as you work. Run the cell under *Watch what LangGraph does* first, so you can read along in this notebook while you click in the Aegis tab.
 
 1. **A denied prompt.** As employee userid122, report *"I got a phone prompt to approve a sign-in I didn't ask for. I hit deny."* Aegis asks you one closed question. Answer it, then switch to the analyst and open the case. Triage escalates, and the timeline shows every event, including the question and your answer.
-2. **A claim of legitimacy.** As userid122, report *"Weird prompt this morning but that was me."* The employee view now waits, because the question to verify the claim goes to the analyst, not the employee. Switch to the analyst, answer *not confirmed*, and watch Investigation's plan check off step by step, then its decision.
-3. **No sign-in record.** As userid999, report anything. Aegis can't ask about a sign-in it can't find, so the case waits on the employee. As the analyst, press **Expire this intake now**, which stands in for the deadline passing. The case goes to an analyst with the missing fields named.
+2. **A claim of legitimacy.** As userid122, report *"Weird prompt this morning but that was me."* The employee view now waits, because the question to verify the claim goes to the analyst, not the employee. Switch to the analyst. The map under **Where the run is** shows the intake paused at `ask`, and LangGraph's own readout says how many checkpoints it has saved. Answer *not confirmed* and watch the map fill in as Investigation works through its plan.
+3. **No sign-in record.** As userid999, report anything. Aegis can't ask about a sign-in it can't find, so the case waits on the employee. As the analyst, press **Expire this intake now**, which stands in for the deadline passing. The map shows the case going to the analyst queue instead of Triage.
 
-Two more things to try. Switch to userid999 and look for userid122's cases, and you'll find the API won't list them. Then, as the employee, compare what you see with the analyst's timeline for the same case. The employee never sees the plan, the risk level, or the analyst's question.
+Then try to break it. As userid122, open **Try to break it**. Ask for someone else's case, and answer the analyst's question yourself by guessing its ID. The API refuses both and says why. The page holds no rules, so going around the page gets you nowhere.
+"""),
+    md("""
+### Watch what LangGraph does
+
+The cell below follows every case as it happens and says, in plain words, what LangGraph and the checks did at each step. It's where you see `interrupt()` pause the graph, the checkpoint that keeps the question open, and `Command(resume=...)` pick up where it left off. It reads the feed with the analyst's lab credentials, since only an analyst may watch every case. It runs for ten minutes; press the stop button to end it sooner. Aegis keeps running either way.
+"""),
+    code("""
+# --- Step 7.11d: watch what LangGraph does as you click ---
+import time
+
+WATCH_MINUTES = 10
+
+
+def narrate(event):
+    d = event["data"]
+    return {
+        "INTAKE_RECEIVED": f"Report from {d.get('user_id')}. The intake graph starts, and collect fills in "
+                           "what the report and the systems already answer.",
+        "QUESTION_REQUESTED": f"ask called interrupt() for {d.get('slot')}. The graph paused and LangGraph saved "
+                              f"a checkpoint in SQLite. It waits for {d.get('to')}.",
+        "ANSWER_ACCEPTED": f"{d.get('from')} answered {d.get('value')}. The API checked who may answer, then "
+                           "Command(resume=...) restarted the graph from its checkpoint.",
+        "INTAKE_READY": f"to_alert built alert {d.get('alert_id')} and the intake graph ended. Triage runs next.",
+        "INTAKE_EXPIRED": "The deadline passed. update_state() marked the intake expired, and the graph ran to its end.",
+        "ROUTED_TO_ANALYST": f"No alert, because nobody can fill {', '.join(d.get('missing', []))}. "
+                             "The case goes to an analyst.",
+        "DECISION_ACCEPTED": f"{d.get('agent', '').capitalize()} decided {d.get('status')} with risk "
+                             f"{d.get('risk_level')}, and the decision passed every check.",
+        "DECISION_REJECTED": f"{d.get('agent', '').capitalize()}'s decision failed a check ({d.get('outcome')}), "
+                             "so Aegis did not accept it.",
+        "PLAN_ACCEPTED": f"Investigation's plan from {d.get('source')} passed validate_plan "
+                         f"with {len(d.get('steps', []))} steps.",
+        "TOOL_COMPLETED": f"Step {d.get('step_id')} ran {d.get('tool')}"
+                          + (f" and got {d['items']} item{'s' if d['items'] != 1 else ''}." if d.get("items") is not None else "."),
+        "PLAN_REVISED": f"The plan changed at {d.get('step')}. {d.get('change')}",
+        "RUN_FINISHED": f"The run finished ({d.get('outcome')}).",
+    }.get(event["type"], event["type"])
+
+
+analyst = next(v for v in json.loads((UI_DIR / "ui_sessions.json").read_text()).values() if v["role"] == "analyst")
+feed = urllib.request.Request("http://127.0.0.1:8000/feed", headers={"Authorization": f"Bearer {analyst['token']}"})
+print(f"Watching every case for {WATCH_MINUTES} minutes. Click around in the Aegis tab and read along here.\\n")
+stop_at = time.time() + WATCH_MINUTES * 60
+try:
+    with urllib.request.urlopen(feed, timeout=30) as stream:
+        for raw in stream:                        # the API sends a keep-alive line every half second
+            if time.time() > stop_at:
+                break
+            line = raw.decode().strip()
+            if line.startswith("data: "):
+                event = json.loads(line[len("data: "):])
+                stamp = time.strftime("%H:%M:%S", time.localtime(event["at"]))
+                print(f"{stamp}  {event['report_id']}  {narrate(event)}")
+except KeyboardInterrupt:
+    pass
+print("\\nStopped watching. Aegis is still running in its tab.")
 """),
 ]
 

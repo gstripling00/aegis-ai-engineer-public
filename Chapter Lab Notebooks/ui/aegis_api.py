@@ -47,6 +47,7 @@ PEOPLE = {
 TOKENS = {secrets.token_urlsafe(24): who for who in PEOPLE}
 SESSIONS_FILE.write_text(json.dumps({who: {**PEOPLE[who], "token": tok} for tok, who in TOKENS.items()}, indent=2))
 os.chmod(SESSIONS_FILE, 0o600)
+(HERE / "lab_progress.json").unlink(missing_ok=True)   # a fresh start resets the lab checklist
 
 
 def caller(authorization: str = Header(default="")) -> dict:
@@ -104,10 +105,15 @@ class Run:
     def emit(self, kind: str, data: dict, employee: dict | None = None) -> None:
         """Record a validated workflow event. `employee` is what the reporting employee may see, or None."""
         with self.lock:
-            self.events.append({"seq": len(self.events) + 1, "type": kind, "at": time.time(),
-                                "data": data, "employee": employee})
+            event = {"seq": len(self.events) + 1, "type": kind, "at": time.time(), "data": data, "employee": employee}
+            self.events.append(event)
+        with FEED_LOCK:                                   # the analyst's live feed of every run
+            FEED.append({"feed_seq": len(FEED) + 1, "report_id": self.report_id,
+                         **{k: event[k] for k in ("seq", "type", "at", "data")}})
 
 
+FEED: list[dict] = []
+FEED_LOCK = threading.Lock()
 RUNS: dict[str, Run] = {}
 NEXT_ID = {"n": 3000}
 
@@ -365,3 +371,53 @@ async def events(report_id: str, after: int = 0, who: dict = Depends(caller)):
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/feed")
+async def feed(after: int = 0, who: dict = Depends(caller)):
+    """Server-sent events: every run's events as they happen. Analysts only."""
+    if who["role"] != "analyst":
+        raise HTTPException(403, "Only an analyst watches every case")
+
+    async def stream():
+        sent = after
+        while True:
+            with FEED_LOCK:
+                new = FEED[sent:]
+            for e in new:
+                sent = e["feed_seq"]
+                yield f"id: {sent}\nevent: {e['type']}\ndata: {json.dumps(e)}\n\n"
+            if not new:
+                yield ": keep-alive\n\n"
+            await asyncio.sleep(0.5)
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/runs/{report_id}/graph")
+def graph(report_id: str, who: dict = Depends(caller)):
+    """What LangGraph itself says about this case's intake: its nodes, where it is, its checkpoints."""
+    ready()
+    run = RUNS.get(report_id)
+    if run is None or who["role"] != "analyst":
+        raise HTTPException(404, "No such case")
+
+    def read():
+        config = {"configurable": {"thread_id": report_id}}
+        g = A["intake_graph"]
+        shape = g.get_graph()
+        snapshot = g.get_state(config)
+        paused = [i.value for task in snapshot.tasks for i in task.interrupts]
+        return {"nodes": [n for n in shape.nodes if not n.startswith("__")],
+                "edges": [[e.source, e.target, bool(e.conditional)] for e in shape.edges],
+                "next": list(snapshot.next),
+                "paused_on": paused[0]["slot"] if paused else None,
+                "waiting_for": paused[0]["to"] if paused else None,
+                "status": snapshot.values.get("status"),
+                "checkpoints": sum(1 for _ in g.get_state_history(config))}
+
+    try:
+        return WORKER.submit(read).result(timeout=3)
+    except TimeoutError:                                  # Aegis is busy with a run; try again shortly
+        return {"busy": True}

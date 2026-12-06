@@ -1,0 +1,8 @@
+{
+  "isolate_device": {
+    "name": "endpoint-isolation",
+    "owner": "endpoint-engineering",
+    "base_url": "agents/endpoint-isolation",
+    "public_key": "7LBkw0PZh6JbN3P8QN9hE6lQf9GR8niZGDwDVmtB26s="
+  }
+}

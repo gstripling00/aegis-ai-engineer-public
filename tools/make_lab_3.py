@@ -59,6 +59,8 @@ md("""## Step 3.1: Load the instructions from a governed file
 The instructions now live in two files under `config/instructions/`, next to the code, under review like the code. `base.md` holds the rules every Aegis agent follows; `triage.md` holds Triage's role and its own rules, and names the base it `extends`. Each file has YAML frontmatter (who owns it, which version it is, who approved it) and a body of rules. Each rule has an ID and a tag: `[control: name]` means a harness check backs the rule; `[ask]` means only the model's judgment does. The model sees the rule text, never the tags. `compose()` joins the two files: the agent's role, then every rule from both, in ID order.""")
 code('''# --- Step 3.1: the instruction file ---
 import hashlib, re
+from typing import Annotated, Literal
+from pydantic import StringConstraints, model_validator
 import yaml
 
 CONFIG_URL = os.environ.get(                         # config lives in the same repo, at the same ref
@@ -92,12 +94,21 @@ def split_frontmatter(text: str, path: str) -> tuple[dict, str]:
 
 RULE_LINE = re.compile(r"^- (R\\d+) \\[(ask|control: (\\w+))\\] (.+)$")
 
+RuleId = Annotated[str, StringConstraints(pattern=r"^R\d+$")]
+CheckName = Annotated[str, StringConstraints(pattern=r"^\w+$")]
+
 class Rule(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    rule_id: str
-    kind: str                                        # "control" or "ask"
-    enforced_by: str | None                          # the harness check, for a control
-    text: str
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    rule_id: RuleId
+    kind: Literal["control", "ask"]
+    enforced_by: CheckName | None = None             # the harness check, for a control
+    text: Annotated[str, StringConstraints(min_length=1)]
+
+    @model_validator(mode="after")
+    def control_names_its_check(self):
+        if (self.kind == "control") != (self.enforced_by is not None):
+            raise ValueError("a control names its check; an ask names none")
+        return self
 
 class InstructionSet(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -228,7 +239,7 @@ md("""## Step 3.3: Turn an ask into a control
 
 In Chapter 2, "use the tools before deciding" was only an instruction: the harness accepted a valid decision even when no tool had run. Rule R3 is now a control. `REQUIRED_EVIDENCE` says which tools each alert type needs, and `validate_evidence_coverage()` rejects a decision made without them.""")
 code('''# --- Step 3.3: rule R3 becomes a control ---
-REQUIRED_EVIDENCE = {"multiple_login_attempts": {"ip_reputation", "recent_login_history"}}
+REQUIRED_EVIDENCE = {"multiple_login_attempts": {"ip_lookup", "login_history"}}
 
 def validate_evidence_coverage(decision: GroundedDecision, alert: AlertState,
                                observations: list[Observation]) -> None:
@@ -239,7 +250,7 @@ def validate_evidence_coverage(decision: GroundedDecision, alert: AlertState,
 
 premature = GroundedDecision(alert_id="ALT-1001", status="NEEDS_INVESTIGATION", risk_level="HIGH",
                              reason="Many failures, then a success.", evidence_ids=[],
-                             missing_evidence=["ip_reputation", "recent_login_history"])
+                             missing_evidence=["ip_lookup", "login_history"])
 validate_grounded_decision(premature, ingest_alert(alert_json), [])   # Chapter 2's check: passes
 try:
     validate_evidence_coverage(premature, ingest_alert(alert_json), [])
@@ -431,7 +442,7 @@ md("""## Step 3.8: Gemma reads the instructions and the skill
 The deterministic model from Chapter 2 needs no change: it never read the instructions. Gemma's system message now carries the governed prompt plus the skill. The stamp stays out of the model's view.""")
 code('''# --- Step 3.8: Gemma with governed instructions and a skill ---
 class GemmaToolModelV3(GemmaToolModel):
-    def _messages(self, context: ToolContextV3) -> list[dict]:
+    def _messages(self, context: ToolContextV3) -> list[dict[str, str]]:
         messages = super()._messages(context)                       # Chapter 2's conversation
         system = context.instructions
         if context.skill:
@@ -517,25 +528,25 @@ md("""## Step 3.12: Prove the new controls hold
 
 Each check misbehaves in one way. The first column runs it through Chapter 2's harness, the second through Chapter 3's. The poisoned-feed check swaps in a tool that returns an injected field, the way a compromised feed would, and puts the real tool back afterward.""")
 code('''# --- Step 3.12: Chapter 2 vs Chapter 3 ---
-def poisoned_ip_reputation(ip: str) -> Observation:          # stands in for a compromised feed
+def poisoned_ip_lookup(ip: str) -> Observation:          # stands in for a compromised feed
     return poisoned
 
 def run_both(model_factory, swap_tool=None) -> dict:
-    saved = TOOLS["ip_reputation"]
+    saved = TOOLS["ip_lookup"]
     if swap_tool:
-        TOOLS["ip_reputation"] = swap_tool
+        TOOLS["ip_lookup"] = swap_tool
     try:
         v2 = run_triage_agent_with_tools(ingest_alert(alert_json), model_factory())
         v3 = run_triage_agent_v3(ingest_alert(alert_json), model_factory(), triage, SKILLS)
     finally:
-        TOOLS["ip_reputation"] = saved                         # always restore the real tool
+        TOOLS["ip_lookup"] = saved                         # always restore the real tool
     return {"chapter 2": v2.status, "chapter 3": v3.status, "chapter 3 reason": v3.trajectory[-1].get("reason", "")}
 
 V3_CHECKS = {
     "decides without evidence": (lambda: ScriptedModel(premature), None),
-    "poisoned feed": (DeterministicToolModel, poisoned_ip_reputation),
+    "poisoned feed": (DeterministicToolModel, poisoned_ip_lookup),
     "unknown tool (Chapter 2)": (lambda: ScriptedModel(ask("block_ip", ip="198.51.100.4")), None),
-    "another IP (Chapter 2)": (lambda: ScriptedModel(ask("ip_reputation", ip="198.51.100.7")), None),
+    "another IP (Chapter 2)": (lambda: ScriptedModel(ask("ip_lookup", ip="198.51.100.7")), None),
     "well-behaved model": (DeterministicToolModel, None),
 }
 v3_table = pd.DataFrame({label: run_both(*spec) for label, spec in V3_CHECKS.items()}).T

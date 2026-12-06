@@ -1,0 +1,15 @@
+{
+  "instructions": {
+    "base@1.0.0": "b035dbdea8cf66bf4cc80f2cdea7f331468a458a06337b94069297c155eaec31",
+    "investigation@1.0.0": "d584bbba2fe7daa6a830ce4a144f95953e362dcfe2731c517a469b388dd9267d",
+    "remediation@1.0.0": "1399939ee46a4417aa5c2b9648828be03924b19712cfc3e9db112c9074b30971",
+    "triage@3.0.0": "b3ccafc097954609d393fc0f751b4322ac1420e44155802c891959adc296a1de",
+    "triage@4.0.0": "8ee3a62ac7f9836722495059b5e4decfce9f1d38adab90804fb7d2597cda5bec"
+  },
+  "skills": {
+    "credential-attack-triage@1.0": "2a545409e6c442c34b094918fb7ad528a1bd69efd50695cffad3d66300e50978",
+    "investigate-suspicious-login@1.0": "e5a23e404b59a132a0e893e98bbe3480fdf3e5403024e9636ecfe74dbdce9387",
+    "investigate-suspicious-login@1.1": "8aa4ee553ebf9fb5f21d82b3fa20a015aa4e2d349d370f6f90b3eebb4585fbe4",
+    "investigate-suspicious-login@1.2": "1c69bcaa49fdddee20cf5c3e91629332f2664c88187acde6ca287d6f17388629"
+  }
+}

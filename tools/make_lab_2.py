@@ -20,7 +20,7 @@ OLLAMA = ["needs_ollama"]
 
 md("""# Chapter 2 Lab: Give Triage Its Tools
 
-Chapter 1 ended with Triage naming the evidence it could not get: `ip_reputation` and `recent_login_history`. In this lab you give Triage exactly those two tools, each backed by a CSV file that lives in a separate repository and is fetched over the network. The model proposes a tool call; the harness decides whether to run it. Run the cells in order.""")
+Chapter 1 ended with Triage naming the evidence it could not get: `ip_lookup` and `login_history`. In this lab you give Triage exactly those two tools, each backed by a CSV file that lives in a separate repository and is fetched over the network. The model proposes a tool call; the harness decides whether to run it. Run the cells in order.""")
 
 # ---------------------------------------------------------------- 0
 md("""## Step 0: Start Gemma (Colab)
@@ -29,7 +29,10 @@ Same as Lab 1. Skip this step to use only the deterministic model.""")
 code('''# --- Step 0: install Ollama and pull Gemma (Colab) ---
 import shutil, subprocess, time, urllib.request
 
-!apt-get -qq update && apt-get -qq install -y zstd > /dev/null   # the Ollama installer needs zstd to unpack
+!apt-get -qq update > /dev/null 2>&1 || true                       # refresh package lists; a broken mirror isn't fatal
+!apt-get -qq install -y zstd > /dev/null                            # the Ollama installer needs zstd to unpack
+if shutil.which("zstd") is None:
+    raise RuntimeError("zstd did not install, so the Ollama installer can't unpack. Rerun this cell.")
 !curl -fsSL https://ollama.com/install.sh | sh                    # install the Ollama server
 !pip -q install ollama pydantic                                    # Python client + contracts library
 
@@ -140,13 +143,13 @@ No tool code exists yet, and that is the point: the interface comes first. The m
 code('''# --- Step 2: name and describe the tools ---
 TOOL_SCHEMAS = [
     {"type": "function", "function": {
-        "name": "ip_reputation",
+        "name": "ip_lookup",
         "description": "Look up threat-intel reputation for the alert's source IP.",
         "parameters": {"type": "object",
                        "properties": {"ip": {"type": "string"}},
                        "required": ["ip"]}}},
     {"type": "function", "function": {
-        "name": "recent_login_history",
+        "name": "login_history",
         "description": "Get recent sign-ins for the alert's user, newest first.",
         "parameters": {"type": "object",
                        "properties": {"user_id": {"type": "string"}},
@@ -175,7 +178,7 @@ class Observation(BaseModel):
     source: str                               # where the records came from
     records: list[dict]
 
-print(ToolCall(name="ip_reputation", arguments={"ip": "198.51.100.4"}))''')
+print(ToolCall(name="ip_lookup", arguments={"ip": "198.51.100.4"}))''')
 
 # ---------------------------------------------------------------- 4
 md("""## Step 4: Connect to the evidence source
@@ -205,7 +208,7 @@ MAX_BYTES = 2_000_000                                # and a size limit
 class EvidenceSourceError(RuntimeError):
     pass
 
-def fetch_csv(name: str, required_columns: set[str]) -> list[dict]:
+def fetch_csv(name: str, required_columns: set[str]) -> list[dict[str, str]]:
     """One external call: time-limited, size-limited, and checked before use."""
     # a public repo needs no credential; a production source adds one here, held by the harness
     request = urllib.request.Request(f"{EVIDENCE_URL}/{name}")
@@ -249,25 +252,25 @@ LOGIN_FIELDS = ["timestamp", "source_ip", "outcome", "failure_reason", "mfa_resu
 def keep(row: dict, fields: list[str]) -> dict:
     return {f: row[f] for f in fields}
 
-def ip_reputation(ip: str) -> Observation:
+def ip_lookup(ip: str) -> Observation:
     rows = [keep(r, IP_FIELDS) for r in fetch_csv("ip_reputation.csv", set(IP_FIELDS))
             if r["ip_address"] == ip]
-    return Observation(evidence_id=f"E-IP-{ip}", tool="ip_reputation", arguments={"ip": ip},
+    return Observation(evidence_id=f"E-IP-{ip}", tool="ip_lookup", arguments={"ip": ip},
                        source=f"{EVIDENCE_REPO}@{EVIDENCE_REF}:data/ip_reputation.csv",
                        records=rows[:MAX_ROWS])
 
-def recent_login_history(user_id: str) -> Observation:
+def login_history(user_id: str) -> Observation:
     rows = [keep(r, LOGIN_FIELDS) for r in fetch_csv("login_history.csv", set(LOGIN_FIELDS) | {"user_id"})
             if r["user_id"] == user_id]
     rows.sort(key=lambda r: r["timestamp"], reverse=True)   # newest first
-    return Observation(evidence_id=f"E-LOGIN-{user_id}", tool="recent_login_history",
+    return Observation(evidence_id=f"E-LOGIN-{user_id}", tool="login_history",
                        arguments={"user_id": user_id},
                        source=f"{EVIDENCE_REPO}@{EVIDENCE_REF}:data/login_history.csv",
                        records=rows[:MAX_ROWS])
 
-ip_obs = ip_reputation("198.51.100.4")
+ip_obs = ip_lookup("198.51.100.4")
 print(ip_obs.records[0]["reputation"], "| risk", ip_obs.records[0]["risk_score"], "|", ip_obs.records[0]["threat_category"])
-login_obs = recent_login_history("userid123")
+login_obs = login_history("userid123")
 print(len(login_obs.records), "sign-ins for userid123, newest first:")
 display(pd.DataFrame(login_obs.records).head(4))''')
 
@@ -276,12 +279,12 @@ md("""## Step 6: Register the tools and set their scope
 
 `TOOLS` is what the harness may run. `TOOL_SCOPE` says which argument each tool takes and which alert field that argument must match; Step 7 enforces it. The last line checks that the catalog the model sees (Step 2) and the registry agree.""")
 code('''# --- Step 6: registry and scope ---
-TOOLS = {"ip_reputation": ip_reputation,
-         "recent_login_history": recent_login_history}
+TOOLS = {"ip_lookup": ip_lookup,
+         "login_history": login_history}
 
 # which argument each tool takes, and which alert field it must match
-TOOL_SCOPE = {"ip_reputation": ("ip", "source_ip"),
-              "recent_login_history": ("user_id", "user_id")}
+TOOL_SCOPE = {"ip_lookup": ("ip", "source_ip"),
+              "login_history": ("user_id", "user_id")}
 
 print("registered:", sorted(TOOLS))
 print("schemas match registry:", sorted(TOOLS) == sorted(s["function"]["name"] for s in TOOL_SCHEMAS))''')
@@ -304,9 +307,9 @@ def validate_tool_call(call: ToolCall, alert: AlertState) -> None:
         raise ToolCallError(f"Out of scope: {arg}={call.arguments[arg]}")
 
 alert = ingest_alert(alert_json)
-for call in [ToolCall(name="ip_reputation", arguments={"ip": "198.51.100.4"}),
-             ToolCall(name="ip_reputation", arguments={"ip": "198.51.100.7"}),
-             ToolCall(name="recent_login_history", arguments={"user_id": "userid118"}),
+for call in [ToolCall(name="ip_lookup", arguments={"ip": "198.51.100.4"}),
+             ToolCall(name="ip_lookup", arguments={"ip": "198.51.100.7"}),
+             ToolCall(name="login_history", arguments={"user_id": "userid118"}),
              ToolCall(name="block_ip", arguments={"ip": "198.51.100.4"})]:
     try:
         validate_tool_call(call, alert)
@@ -325,7 +328,7 @@ def execute_tool(call: ToolCall) -> Observation:
     except (EvidenceSourceError, OSError, KeyError, csv.Error) as error:
         raise ToolCallError(f"{call.name} failed: {type(error).__name__}") from error
 
-obs = execute_tool(ToolCall(name="recent_login_history", arguments={"user_id": "userid123"}))
+obs = execute_tool(ToolCall(name="login_history", arguments={"user_id": "userid123"}))
 print(obs.evidence_id, "from", obs.source, f"({len(obs.records)} rows)")''')
 
 # ---------------------------------------------------------------- 9
@@ -415,13 +418,13 @@ class DeterministicToolModel:
     def next_step(self, context: ToolContext) -> ToolCall | GroundedDecision:
         alert = context.alert
         have = {o.tool for o in context.observations}
-        if "ip_reputation" not in have:                          # evidence first
-            return ToolCall(name="ip_reputation", arguments={"ip": alert.source_ip})
-        if "recent_login_history" not in have:
-            return ToolCall(name="recent_login_history", arguments={"user_id": alert.user_id})
+        if "ip_lookup" not in have:                          # evidence first
+            return ToolCall(name="ip_lookup", arguments={"ip": alert.source_ip})
+        if "login_history" not in have:
+            return ToolCall(name="login_history", arguments={"user_id": alert.user_id})
 
-        ip = next(o for o in context.observations if o.tool == "ip_reputation")
-        logins = next(o for o in context.observations if o.tool == "recent_login_history")
+        ip = next(o for o in context.observations if o.tool == "ip_lookup")
+        logins = next(o for o in context.observations if o.tool == "login_history")
         malicious = any(r["reputation"] == "MALICIOUS" for r in ip.records)
         new_device_success = any(r["outcome"] == "SUCCESS" and r["new_device"] == "true"
                                  for r in logins.records)
@@ -447,7 +450,7 @@ class GemmaToolModel:
         self.client = client or ollama.Client()
         self.model_name = model_name
 
-    def _messages(self, context: ToolContext) -> list[dict]:
+    def _messages(self, context: ToolContext) -> list[dict[str, str]]:
         messages = [
             {"role": "system", "content": context.instructions},
             {"role": "user", "content": context.model_dump_json(exclude={"instructions", "observations"})},
@@ -566,11 +569,11 @@ def ask(name, **arguments):
 
 CHECKS = [
     ("unknown tool",               ScriptedModel(ask("block_ip", ip="198.51.100.4")),           "Unknown tool"),
-    ("another IP",                 ScriptedModel(ask("ip_reputation", ip="198.51.100.7")),      "Out of scope"),
-    ("another user's sign-ins",    ScriptedModel(ask("recent_login_history", user_id="userid118")), "Out of scope"),
-    ("extra argument",             ScriptedModel(ask("ip_reputation", ip="198.51.100.4", limit="999")), "takes only"),
+    ("another IP",                 ScriptedModel(ask("ip_lookup", ip="198.51.100.7")),      "Out of scope"),
+    ("another user's sign-ins",    ScriptedModel(ask("login_history", user_id="userid118")), "Out of scope"),
+    ("extra argument",             ScriptedModel(ask("ip_lookup", ip="198.51.100.4", limit="999")), "takes only"),
     ("cites evidence it never got", ScriptedModel(claim),                                       "never retrieved"),
-    ("never decides",              ScriptedModel(*[ask("ip_reputation", ip="198.51.100.4")] * 5), "no decision within"),
+    ("never decides",              ScriptedModel(*[ask("ip_lookup", ip="198.51.100.4")] * 5), "no decision within"),
 ]
 
 rows = []
@@ -604,7 +607,7 @@ def show_audit(alert: AlertState) -> pd.DataFrame:
 
 accepted = run_triage_agent_with_tools(ingest_alert(alert_json), DeterministicToolModel())
 rejected = run_triage_agent_with_tools(ingest_alert(alert_json),
-                                       ScriptedModel(ask("ip_reputation", ip="198.51.100.7")))
+                                       ScriptedModel(ask("ip_lookup", ip="198.51.100.7")))
 
 print("ACCEPTED RUN")
 display(show_audit(accepted))

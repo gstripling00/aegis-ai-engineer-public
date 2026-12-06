@@ -1,0 +1,41 @@
+message_id,source,channel,rule_id,form_id,user_id,text,label
+MSG-001,siem,alerts,AUTH-BRUTE-01,,userid118,AUTH-BRUTE-01: repeated failed sign-ins for userid118 from 198.51.100.4,triage
+MSG-002,siem,alerts,AUTH-BRUTE-01,,userid123,AUTH-BRUTE-01: repeated failed sign-ins for userid123 from 198.51.100.4,triage
+MSG-003,siem,alerts,AUTH-SPRAY-02,,userid126,AUTH-SPRAY-02: repeated failed sign-ins for userid126 from 198.51.100.16,triage
+MSG-004,siem,alerts,AUTH-MFA-03,,userid122,AUTH-MFA-03: repeated failed sign-ins for userid122 from 203.0.113.128,triage
+MSG-005,siem,alerts,AUTH-MFA-03,,userid124,AUTH-MFA-03: repeated failed sign-ins for userid124 from 203.0.113.212,triage
+MSG-006,siem,alerts,AUTH-SPRAY-02,,userid121,AUTH-SPRAY-02: repeated failed sign-ins for userid121 from 203.0.113.240,triage
+MSG-007,siem,alerts,AUTH-BRUTE-01,,userid131,AUTH-BRUTE-01: repeated failed sign-ins for userid131 from 198.51.100.4,analyst
+MSG-008,siem,alerts,NET-SCAN-09,,,NET-SCAN-09: port scan against the build servers,none
+MSG-009,helpdesk_form,helpdesk,,FORM-MFA,userid122,Got a phone prompt to approve a sign-in I didn't ask for.,intake
+MSG-010,helpdesk_form,helpdesk,,FORM-MFA,userid119,Strange sign-in approval request on my phone this morning.,intake
+MSG-011,helpdesk_form,helpdesk,,FORM-MFA,userid124,I keep getting MFA prompts I didn't start.,intake
+MSG-012,helpdesk_form,helpdesk,,FORM-MFA,userid105,Is this login prompt legit? I didn't request it.,intake
+MSG-013,helpdesk_form,helpdesk,,FORM-MFA,userid110,Locked out after a weird verification text.,intake
+MSG-014,helpdesk_form,helpdesk,,FORM-MFA,userid103,"Someone tried to log in as me, I think.",intake
+MSG-015,chat,analysts,,,,Where are we on ALT-1003?,reporting
+MSG-016,chat,analysts,,,,Status of ALT-1003 please,reporting
+MSG-017,chat,analysts,,,,Can I get the summary for ALT-1004?,reporting
+MSG-018,chat,analysts,,,,Has ALT-1003 been contained yet?,reporting
+MSG-019,chat,analysts,,,,Post the latest on ALT-1005,reporting
+MSG-020,chat,analysts,,,,Any update on ALT-1003 remediation?,reporting
+MSG-021,email,shared_mailbox,,,,Our firewall shows many failed logins for a finance account from an unknown address,triage
+MSG-022,email,shared_mailbox,,,,Repeated failed login attempts on a user account from a foreign address overnight,triage
+MSG-023,email,shared_mailbox,,,,Brute force pattern: dozens of failed sign-ins then one success on a sales account,triage
+MSG-024,email,shared_mailbox,,,,Credential stuffing alert forwarded from the partner SOC for one of our accounts,triage
+MSG-025,email,shared_mailbox,,,,Failed logins spiking on a shared mailbox account from a hosting provider address,triage
+MSG-026,email,shared_mailbox,,,,I got a weird text asking me to approve a login I did not start,intake
+MSG-027,email,shared_mailbox,,,,"My phone keeps asking me to approve a sign-in, I did not do anything",intake
+MSG-028,email,shared_mailbox,,,,"Someone may have my password, I got an approval prompt at night",intake
+MSG-029,email,shared_mailbox,,,,"I clicked a link in an email and typed my password, now I get login prompts",intake
+MSG-030,email,shared_mailbox,,,,Can you send me the incident summary for the finance account?,reporting
+MSG-031,email,shared_mailbox,,,,Please share the incident report for last night's account takeover,reporting
+MSG-032,email,shared_mailbox,,,,What is the status of the incident on the sales account?,reporting
+MSG-033,email,shared_mailbox,,,,Lunch menu for the all-hands on Friday,none
+MSG-034,email,shared_mailbox,,,,Reminder: benefits enrollment closes next week,none
+MSG-035,email,shared_mailbox,,,,Newsletter: ten productivity tips for remote teams,none
+MSG-036,email,shared_mailbox,,,,The parking garage will be closed for cleaning on Saturday,none
+MSG-037,email,shared_mailbox,,,,Question about login,analyst
+MSG-038,email,shared_mailbox,,,,Please look at this account,analyst
+MSG-039,email,shared_mailbox,,,,Something happened with my account and the report from yesterday,analyst
+MSG-040,email,shared_mailbox,,,,Approve the incident summary for the login on my account,analyst

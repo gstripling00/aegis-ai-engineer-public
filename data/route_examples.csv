@@ -1,0 +1,21 @@
+route,text
+triage,Many failed login attempts on an account from an unknown IP address
+triage,Brute force: failed sign-ins followed by a successful login
+triage,Password spraying against several user accounts from one address
+triage,Suspicious failed logins detected on a user account overnight
+triage,Credential stuffing alert for a corporate account
+intake,I got a prompt on my phone to approve a sign-in I did not start
+intake,I received an MFA approval request I did not ask for
+intake,"Someone is trying to log in as me, I keep getting approval prompts"
+intake,I typed my password into a link from an email and now see login prompts
+intake,A weird text asked me to approve a login
+reporting,Send me the incident summary
+reporting,What is the status of the incident?
+reporting,Please share the incident report for the account takeover
+reporting,Has the incident been contained yet? I need the report
+reporting,Give me an update on the incident for the finance team
+none,Lunch menu and office announcements
+none,Benefits enrollment reminder for employees
+none,Company newsletter with tips for teams
+none,Facilities notice: the building is closed on the weekend
+none,Social event invitation for Friday

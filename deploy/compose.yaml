@@ -1,0 +1,36 @@
+# The local Aegis stack (Chapter 12): docker compose -f deploy/compose.yaml up --build
+# Needs Docker. Colab can't run it; the Part IV notebook runs the same pieces in-process.
+services:
+  postgres:
+    image: postgres:16
+    environment: {POSTGRES_USER: aegis, POSTGRES_PASSWORD: aegis, POSTGRES_DB: aegis}
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  opa:
+    image: openpolicyagent/opa:1.10.1
+    command: ["run", "--server", "--addr", "0.0.0.0:8181", "/policies"]
+    volumes: ["../policies:/policies:ro"]
+    ports: ["8181:8181"]
+  jaeger:
+    image: jaegertracing/jaeger:latest      # pin a digest in production
+    ports: ["16686:16686", "4318:4318"]
+  prometheus:
+    image: prom/prometheus:latest    # pin a digest in production
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro", "./alerts.yaml:/etc/prometheus/alerts.yaml:ro"]
+    ports: ["9090:9090"]
+  ollama:
+    image: ollama/ollama:latest
+    ports: ["11434:11434"]
+    volumes: [ollama:/root/.ollama]
+  aegis:
+    build: {context: .., dockerfile: deploy/Dockerfile}
+    environment:
+      DATABASE_URL: postgresql://aegis:aegis@postgres:5432/aegis
+      AEGIS_OPA_URL: http://opa:8181/v1/data/aegis/remediation/allow
+      OLLAMA_URL: http://ollama:11434
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      AEGIS_RELEASE: aegis-2026.11.4
+      LANGGRAPH_AES_KEY: replace-with-32-byte-secret-key!   # 16, 24, or 32 bytes, from a secret store
+    depends_on: [postgres, opa, ollama]
+    ports: ["9464:9464"]
+volumes: {pgdata: {}, ollama: {}}

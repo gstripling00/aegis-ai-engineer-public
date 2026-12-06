@@ -1,0 +1,20 @@
+# Argo Rollouts canary for the Aegis worker (Listing 12.3)
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata: {name: aegis}
+spec:
+  replicas: 4
+  selector: {matchLabels: {app: aegis}}
+  template:
+    metadata: {labels: {app: aegis}}
+    spec: {containers: [{name: aegis, image: "aegis:2026.11.4"}]}
+  strategy:
+    canary:
+      steps:
+        - setWeight: 5
+        - pause: {duration: 2h}
+        - analysis: {templates: [{templateName: aegis-health}]}
+        - setWeight: 25
+        - pause: {duration: 6h}
+        - analysis: {templates: [{templateName: aegis-health}]}
+        - setWeight: 100

@@ -1,7 +1,7 @@
-"""Step 7.11 in notebooks/part1_one_agent.ipynb: start the Chapter 7 UI from Colab and open it in its own tab.
+"""Step 7.10 in notebooks/part1_one_agent.ipynb: start the Chapter 7 UI from Colab and open it in its own tab.
 
-Replaces any earlier Step 7.11 and inserts it after Step 7.10. Code cells
-start with '# --- Step 7.11' so make_chapter_labs.py leaves them out of ui/aegis_runtime.py.
+Replaces any earlier Step 7.10 and inserts it after "Check your work" (the tests). Code cells
+start with '# --- Step 7.10' so make_chapter_labs.py leaves them out of ui/aegis_runtime.py.
 """
 import json
 import uuid
@@ -22,19 +22,19 @@ def code(text):
 
 CELLS = [
     md("""
-## Step 7.11: Give Aegis a front end
+## Step 7.10: Give Aegis a front end
 
 Until now, every conversation happened in a notebook cell. Here Aegis becomes a small web application with two views, one for the employee who reports a problem and one for the analyst who works the case. It runs as two programs.
 
 - **The API** (`aegis_api.py`, FastAPI) loads Aegis as it stands at the end of this chapter and holds every rule. It decides who may see which events, who may answer which question, and when an answer is accepted, and it streams each run's events as they happen.
 - **The UI** (`aegis_ui.py`, Streamlit) holds no rules. It shows what the API sends the person who is signed in, and sends back what they click.
 
-The browser only ever talks to the UI, and the UI talks to the API inside this runtime. So if the UI shows an employee something they shouldn't see, that's a bug in the API, not in the page.
+Listing 7.11 shows the API's two most important rules, `visible()` and the answer endpoint, from `aegis_api.py`. The browser only ever talks to the UI, and the UI talks to the API inside this runtime. So if the UI shows an employee something they shouldn't see, that's a bug in the API, not in the page.
 
 Both programs run here in Colab, started by the cells below. Colab gives the UI its own web address, and you open it in a new browser tab like any other website.
 """),
     code("""
-# --- Step 7.11a: get the UI files ---
+# --- Step 7.10a: get the UI files ---
 import json, os, shutil, subprocess, sys, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -57,7 +57,7 @@ for name in UI_FILES:
 print("UI files are in", UI_DIR)
 """),
     code("""
-# --- Step 7.11b: start the API and the UI ---
+# --- Step 7.10b: start the API and the UI ---
 import time
 
 for proc in globals().get("AEGIS_SERVERS", []):   # rerun-safe: stop the copies this cell started before
@@ -73,7 +73,7 @@ def answering(url):
         return None
 
 if answering("http://127.0.0.1:8000/health") or answering("http://127.0.0.1:8501/_stcore/health"):
-    raise RuntimeError("Something else is using port 8000 or 8501. Restart the runtime, then run Step 7.11 again.")
+    raise RuntimeError("Something else is using port 8000 or 8501. Restart the runtime, then run Step 7.10 again.")
 
 UI_MODEL = "scripted"                             # "gemma" uses the live model, if Step 0 pulled it
 servers_env = dict(os.environ, AEGIS_UI_MODEL=UI_MODEL)   # the API reads Aegis's files from where this notebook does
@@ -121,7 +121,7 @@ if not answering("http://127.0.0.1:8501/_stcore/health"):
 print(f"The API is ready ({health['mode']} model) and the UI is running. Run the next cell to open it.")
 """),
     code("""
-# --- Step 7.11c: open Aegis in its own browser tab ---
+# --- Step 7.10c: open Aegis in its own browser tab ---
 from IPython.display import HTML, display
 
 display(HTML(f'<a href="{UI_URL}" target="_blank" rel="noopener" '
@@ -131,7 +131,7 @@ print("Or paste this address into a new tab in the same browser:", UI_URL)
     md("""
 The address works only in the browser where you're signed in to Colab, and only while this runtime is running. Both programs keep running in the background while you work. To stop them, choose **Runtime > Disconnect and delete runtime**, or run `for p in AEGIS_SERVERS: p.terminate()` in a new cell. If you'd rather run the UI on your own computer, the `ui` folder in the repository also has a `requirements.txt` and a launcher, `start_aegis.py`.
 
-The API runs the scripted model, so every run gives the results this chapter describes. To use Gemma, change `UI_MODEL` to `"gemma"` in Step 7.11b and run it again.
+The API runs the scripted model, so every run gives the results this chapter describes. To use Gemma, change `UI_MODEL` to `"gemma"` in Step 7.10b and run it again.
 """),
     md("""
 ### Try it
@@ -150,7 +150,7 @@ Then try to break it. As userid122, open **Try to break it**. Ask for someone el
 The cell below follows every case as it happens and says, in plain words, what LangGraph and the checks did at each step. It's where you see `interrupt()` pause the graph, the checkpoint that keeps the question open, and `Command(resume=...)` pick up where it left off. It reads the feed with the analyst's lab credentials, since only an analyst may watch every case. It runs for ten minutes; press the stop button to end it sooner. Aegis keeps running either way.
 """),
     code("""
-# --- Step 7.11d: watch what LangGraph does as you click ---
+# --- Step 7.10d: watch what LangGraph does as you click ---
 import time
 
 WATCH_MINUTES = 10
@@ -206,15 +206,15 @@ print("\\nStopped watching. Aegis is still running in its tab.")
 def main():
     nb = json.loads(NB.read_text(encoding="utf-8"))
     src = lambda c: "".join(c["source"])
-    first = next((i for i, c in enumerate(nb["cells"]) if src(c).startswith("## Step 7.11")), None)
-    if first is not None:                          # replace the earlier Step 7.11, through its Try it cell
+    first = next((i for i, c in enumerate(nb["cells"]) if src(c).startswith("## Step 7.10")), None)
+    if first is not None:                          # replace the earlier Step 7.10, through its Try it cell
         last = next(i for i, c in enumerate(nb["cells"]) if i > first and src(c).startswith("### Try it"))
         del nb["cells"][first:last + 1]
-    at = next(i for i, c in enumerate(nb["cells"]) if src(c).startswith("# --- Step 7.10")) + 1
+    at = next(i for i, c in enumerate(nb["cells"]) if src(c).startswith("# --- Check your work")) + 1
     assert src(nb["cells"][at]).startswith("## Where this leaves Aegis"), src(nb["cells"][at])[:60]
     nb["cells"][at:at] = CELLS
     NB.write_text(json.dumps(nb, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"Step 7.11 is {len(CELLS)} cells, before cell {at + len(CELLS)}.")
+    print(f"Step 7.10 is {len(CELLS)} cells, before cell {at + len(CELLS)}.")
 
 
 if __name__ == "__main__":

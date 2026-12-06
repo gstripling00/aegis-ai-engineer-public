@@ -1,0 +1,18 @@
+# Aegis release policy (Table 12.3). Owned by the agent owners and the security lead.
+version: "1.0"
+changes:
+  prompt:          {checks: [release_gate, shadow_run], approvers: [agent_owner], rollout: shadow_then_canary}
+  skill:           {checks: [release_gate, shadow_run], approvers: [agent_owner], rollout: shadow_then_canary}
+  routing_examples: {checks: [release_gate, shadow_run], approvers: [agent_owner], rollout: shadow_then_canary}
+  model:           {checks: [release_gate, shadow_run, cost_check], approvers: [agent_owner, security], rollout: shadow_then_canary}
+  opa_policy:      {checks: [policy_tests, adversarial_cases], approvers: [security], rollout: direct}
+  code:            {checks: [tests, security_checks, release_gate], approvers: [code_review], rollout: canary}
+  state_schema:    {checks: [compatibility_tests, in_flight_drill], approvers: [code_review], rollout: expand_then_contract}
+  golden_set:      {checks: [case_review], approvers: [security_lead], rollout: direct}
+  gate_floors:     {checks: [case_review], approvers: [security_lead], rollout: direct}
+never_together:
+  - [golden_set, prompt]
+  - [golden_set, model]
+  - [golden_set, skill]
+  - [gate_floors, prompt]
+  - [gate_floors, model]

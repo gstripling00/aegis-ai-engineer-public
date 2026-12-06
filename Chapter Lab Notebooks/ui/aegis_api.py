@@ -119,7 +119,7 @@ NEXT_ID = {"n": 3000}
 
 
 def visible(run: Run, viewer: dict, event: dict) -> dict | None:
-    """The event contract: what each viewer may see of each event."""
+    """The event contract: what each viewer may see of each event (Listing 7.11, with answer() below)."""
     if viewer["role"] == "analyst":
         return {k: event[k] for k in ("seq", "type", "at", "data")}
     if event["employee"] is None:

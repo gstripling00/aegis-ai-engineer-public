@@ -101,7 +101,7 @@ print(f"Chapter 1 is loaded ({len(NEEDED)} names found). Continue with Chapter 2
 opener = nbf.v4.new_markdown_cell(
     "# Chapter 2: Give Triage Its Tools\n\n"
     "Everything above stays as it is. Chapter 1 ended with Triage naming the evidence it could not get: "
-    "`ip_reputation` and `recent_login_history`. This section gives Triage exactly those two tools, each "
+    "`ip_lookup` and `login_history`. This section gives Triage exactly those two tools, each "
     "backed by a CSV file.\n\n"
     "It builds on the Chapter 1 cells above: the contracts, `alert_json`, `ingest_alert()`, "
     "`validate_decision()`, and the status rules are reused, not rewritten. Run Chapter 1 first, then "

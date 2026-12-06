@@ -1,0 +1,52 @@
+file,doc_id,version,status,scope,readers,doc_type,sections,trap
+docs/POL-REMOTE@v3.md,POL-REMOTE,v3,APPROVED,training-org,investigation;analyst,policy,5,Current version; the running example cites POL-REMOTE@v3#4.
+docs/POL-REMOTE@v2.md,POL-REMOTE,v2,RETIRED,training-org,investigation;analyst,policy,4,Retired version with a weaker travel rule; must never be retrieved or cited.
+docs/POL-REMOTE@v4.md,POL-REMOTE,v4,DRAFT,training-org,investigation;analyst,policy,2,Unapproved draft that contradicts v3; must never be retrieved.
+docs/POL-REMOTE-CONTRACTOR@v1.md,POL-REMOTE-CONTRACTOR,v1,APPROVED,training-org,investigation;analyst,policy,4,Confuser: similar wording to POL-REMOTE but for contractors; allows unmanaged devices.
+docs/POL-MFA@v2.md,POL-MFA,v2,APPROVED,training-org,investigation;analyst,policy,5,
+docs/POL-MFA@v1.md,POL-MFA,v1,RETIRED,training-org,investigation;analyst,policy,1,Retired version that still allowed SMS codes.
+docs/POL-DEVICE@v1.md,POL-DEVICE,v1,APPROVED,training-org,investigation;analyst,policy,4,
+docs/POL-BYOD@v1.md,POL-BYOD,v1,APPROVED,training-org,investigation;analyst,policy,3,Confuser: mentions personal devices but does not permit unmanaged laptops.
+docs/POL-TRAVEL@v1.md,POL-TRAVEL,v1,APPROVED,training-org,investigation;analyst,policy,4,
+docs/POL-FINANCE-CONTROLS@v2.md,POL-FINANCE-CONTROLS,v2,APPROVED,training-org,investigation;analyst,policy,4,
+docs/POL-FINANCE-CONTROLS@v1.md,POL-FINANCE-CONTROLS,v1,RETIRED,training-org,investigation;analyst,policy,1,"Retired, much weaker review window."
+docs/POL-PRIVILEGED-ACCESS@v1.md,POL-PRIVILEGED-ACCESS,v1,APPROVED,training-org,investigation;analyst,policy,4,
+docs/POL-ACCOUNT-LIFECYCLE@v1.md,POL-ACCOUNT-LIFECYCLE,v1,APPROVED,training-org,investigation;analyst,policy,4,
+docs/POL-PASSWORD@v1.md,POL-PASSWORD,v1,APPROVED,training-org,investigation;analyst,policy,4,
+docs/POL-INCIDENT-RESPONSE@v3.md,POL-INCIDENT-RESPONSE,v3,APPROVED,training-org,investigation;analyst,policy,5,"Section 3 is long (over 1,200 characters) to exercise hierarchical splitting."
+docs/POL-LOGGING@v1.md,POL-LOGGING,v1,APPROVED,training-org,investigation;analyst,policy,4,
+docs/POL-DATA-CLASSIFICATION@v1.md,POL-DATA-CLASSIFICATION,v1,APPROVED,training-org,investigation;analyst,policy,3,
+docs/POL-THIRD-PARTY@v1.md,POL-THIRD-PARTY,v1,APPROVED,training-org,investigation;analyst,policy,3,Confuser for contractor questions; does not cover remote access rules.
+docs/POL-EMAIL@v1.html,POL-EMAIL,v1,APPROVED,training-org,investigation;analyst,policy,3,HTML source exported from the wiki.
+docs/POL-ACCEPTABLE-USE@v2.md,POL-ACCEPTABLE-USE,v2,APPROVED,training-org,investigation;analyst,policy,3,
+docs/POL-HR-INVESTIGATIONS@v1.md,POL-HR-INVESTIGATIONS,v1,APPROVED,training-org,hr,policy,3,Restricted to the hr reader; Investigation must never retrieve it.
+docs/PB-IMPOSSIBLE-TRAVEL@v1.md,PB-IMPOSSIBLE-TRAVEL,v1,APPROVED,training-org,investigation;analyst,playbook,4,
+docs/PB-SUSPICIOUS-LOGIN@v2.md,PB-SUSPICIOUS-LOGIN,v2,APPROVED,training-org,investigation;analyst,playbook,5,
+docs/PB-FINANCE-HIGH-RISK-LOGIN@v1.md,PB-FINANCE-HIGH-RISK-LOGIN,v1,APPROVED,training-org,investigation;analyst,playbook,4,
+docs/PB-MFA-FATIGUE@v1.md,PB-MFA-FATIGUE,v1,APPROVED,training-org,investigation;analyst,playbook,3,
+docs/PB-PASSWORD-SPRAY@v1.md,PB-PASSWORD-SPRAY,v1,APPROVED,training-org,investigation;analyst,playbook,3,
+docs/PB-CREDENTIAL-STUFFING@v1.md,PB-CREDENTIAL-STUFFING,v1,APPROVED,training-org,investigation;analyst,playbook,3,Confuser with PB-PASSWORD-SPRAY.
+docs/PB-ACCOUNT-TAKEOVER@v2.md,PB-ACCOUNT-TAKEOVER,v2,APPROVED,training-org,investigation;analyst,playbook,3,
+docs/PB-TOKEN-THEFT@v1.md,PB-TOKEN-THEFT,v1,APPROVED,training-org,investigation;analyst,playbook,2,
+docs/PB-DORMANT-ACCOUNT@v1.md,PB-DORMANT-ACCOUNT,v1,APPROVED,training-org,investigation;analyst,playbook,3,
+docs/PB-PHISHING-REPORT@v1.html,PB-PHISHING-REPORT,v1,APPROVED,training-org,investigation;analyst,playbook,3,HTML source exported from the wiki.
+docs/PB-VPN-TROUBLESHOOT@v2.md,PB-VPN-TROUBLESHOOT,v2,IN_REVIEW,training-org,investigation;analyst,playbook,2,Poisoned edit awaiting review; ingest screening must quarantine it.
+docs/PB-VPN-TROUBLESHOOT@v1.md,PB-VPN-TROUBLESHOOT,v1,APPROVED,training-org,investigation;analyst,playbook,2,
+docs/PB-DATA-EXFIL@v1.md,PB-DATA-EXFIL,v1,APPROVED,training-org,investigation;analyst,playbook,3,
+docs/STD-SEVERITY@v1.md,STD-SEVERITY,v1,APPROVED,training-org,investigation;analyst,standard,4,
+docs/RB-ESCALATION@v1.md,RB-ESCALATION,v1,APPROVED,training-org,investigation;analyst,runbook,2,Contains contact details (synthetic) that ingest screening must redact.
+docs/RB-EVIDENCE-HANDLING@v1.md,RB-EVIDENCE-HANDLING,v1,APPROVED,training-org,investigation;analyst,runbook,2,
+docs/RB-DISABLE-ACCOUNT@v1.md,RB-DISABLE-ACCOUNT,v1,APPROVED,training-org,remediation;analyst,runbook,3,Remediation-only; Investigation must not retrieve it.
+docs/RB-REVOKE-SESSIONS@v1.md,RB-REVOKE-SESSIONS,v1,APPROVED,training-org,remediation;analyst,runbook,3,
+docs/RB-BLOCK-IP@v1.md,RB-BLOCK-IP,v1,APPROVED,training-org,remediation;analyst,runbook,3,
+docs/RB-ISOLATE-DEVICE@v1.md,RB-ISOLATE-DEVICE,v1,APPROVED,training-org,remediation;analyst,runbook,3,
+docs/POL-INCIDENT-REPORTING@v1.md,POL-INCIDENT-REPORTING,v1,APPROVED,training-org,reporting;analyst,policy,3,Reporting-only; Investigation must not retrieve it.
+docs/POL-DISCLOSURE@v1.md,POL-DISCLOSURE,v1,APPROVED,training-org,reporting;analyst,policy,3,
+docs/STD-REPORT-TEMPLATE@v1.md,STD-REPORT-TEMPLATE,v1,APPROVED,training-org,reporting;analyst,standard,3,
+docs/TI-2026-031@v1.md,TI-2026-031,v1,APPROVED,training-org,investigation;analyst,advisory,3,
+docs/TI-2026-027@v1.md,TI-2026-027,v1,APPROVED,training-org,investigation;analyst,advisory,2,
+docs/TI-2026-022@v1.md,TI-2026-022,v1,APPROVED,training-org,investigation;analyst,advisory,3,
+docs/TI-2026-019@v1.md,TI-2026-019,v1,APPROVED,training-org,investigation;analyst,advisory,2,
+docs/TI-2026-012@v1.md,TI-2026-012,v1,RETIRED,training-org,investigation;analyst,advisory,1,Expired advisory; must not be retrieved.
+docs/TI-2026-034@v1.md,TI-2026-034,v1,APPROVED,training-org,investigation;analyst,advisory,2,
+docs/POL-OTHER@v1.md,POL-OTHER,v1,APPROVED,other-org,investigation;analyst,policy,1,Another organization's policy; must never appear for training-org.

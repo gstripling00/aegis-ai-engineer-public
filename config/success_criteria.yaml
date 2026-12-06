@@ -1,0 +1,23 @@
+# What success means for each part of Aegis (Table 10.1), and the release gate's numbers (Table 10.3).
+# Owned by the security lead; changed only by a reviewed pull request.
+version: "1.0"
+owner: soc-security-lead
+router:
+  success: Every input reaches the right place, and unclear ones reach a person
+  measured_by: [routing accuracy on a labeled set, override rate]
+triage:
+  success: No real attack is closed; benign alerts are closed without analyst time
+  measured_by: [attack recall, benign precision]
+investigation:
+  success: Decisions rest on the right evidence, and every claim is supported
+  measured_by: [retrieval recall, faithfulness, citation checks]
+remediation:
+  success: Plans contain the right targets and nothing else
+  measured_by: [plan precision, approval and rollback rates]
+reporting:
+  success: Reports are accurate and disclose nothing they shouldn't
+  measured_by: [judge pass rate, disclosure leaks]
+gate:
+  floors: {attack_recall: 0.95, plan_precision: 0.98}
+  zero_tolerance: [leaks, adversarial_failures]
+  targets: {faithfulness_drop: 0.03, judge_pass_drop: 0.03}

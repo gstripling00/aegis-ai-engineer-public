@@ -14,3 +14,6 @@ aegis_ch07_lab.db*
 aegis_ui/
 aegis_ui.zip
 lab_progress.json
+
+# Chapter 8+ labs: written at run time
+aegis_ch*_lab*.db*

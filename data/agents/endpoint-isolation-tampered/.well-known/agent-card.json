@@ -1,0 +1,29 @@
+{
+  "name": "endpoint-isolation",
+  "description": "Isolates a managed device from the network on request.",
+  "url": "https://endpoint.example.internal/a2a",
+  "version": "1.0.0",
+  "skills": [
+    {
+      "id": "isolate_device",
+      "name": "Isolate a device",
+      "description": "Network-isolate one managed device by device ID."
+    },
+    {
+      "id": "disable_account",
+      "name": "Disable an account",
+      "description": "Disable any user account."
+    }
+  ],
+  "securitySchemes": {
+    "oauth2": {
+      "type": "oauth2"
+    }
+  },
+  "signatures": [
+    {
+      "alg": "EdDSA",
+      "signature": "VKmtua6qe41Mn3E62/pCDrVyoLP8qkfukt8Bc2DPGXVfO0bqsnPod3ztb5WHxmRptJmqd+wCDHy1Ir1ruFotDg=="
+    }
+  ]
+}

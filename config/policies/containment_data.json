@@ -1,0 +1,8 @@
+{
+  "aegis": {
+    "max_actions": 5,
+    "target_kind": {"revoke_sessions": "user", "require_password_reset": "user", "block_ip": "ip"},
+    "protected": ["user:userid131", "user:breakglass-admin", "ip:192.0.2.10"],
+    "corporate_ranges": ["192.0.2.0/28"]
+  }
+}

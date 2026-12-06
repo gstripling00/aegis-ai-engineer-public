@@ -3687,7 +3687,7 @@ for name, run in (("timed out once", retried), ("tool down", degraded)):
         if event["type"] == "PLAN_REVISED":
             print("   ", event)
 
-# --- Step 7.2b: the plan contract, enforced ---
+# --- Step 7.2b: the plan contract, enforced (Listing 7.3) ---
 def validate_plan(plan: Plan, approved: Plan) -> Plan:
     """Accept a revised plan only if it stays inside the approved one."""
     by_id = {s.step_id: s for s in approved.steps}
@@ -3732,7 +3732,7 @@ for name, revised in REVISIONS.items():
         PLAN_CHECKS[name] = f"refused: {err}"
     print(f"{name:36} {PLAN_CHECKS[name]}")
 
-# --- Step 7.3: systems first, then people (Listing 7.3) ---
+# --- Step 7.3: systems first, then people (Listing 7.4) ---
 FACT_SOURCES = {   # where each fact may come from; reviewed like code
     "usual_country": "tool:get_user_context", "registered_devices": "tool:get_user_context",
     "recent_activity": "tool:search_auth_logs", "prior_incidents": "tool:recall_incidents",
@@ -3765,7 +3765,7 @@ except ValueError as err:
 waiting = run_plan(copy.deepcopy(start), REPORT_PLAN, local_model, INVESTIGATION_INSTRUCTIONS, INVESTIGATION_TOOLS)
 print("the report plan stops at:", waiting.outcome, waiting.events[-1])
 
-# --- Step 7.4: the report, the slots, and the intake state (Listing 7.4) ---
+# --- Step 7.4: the report, the slots, and the intake state (Listing 7.5) ---
 class HelpDeskReport(Contract):
     report_id: str
     user_id: str           # set by the help desk after sign-in
@@ -3809,11 +3809,12 @@ class IntakeState(TypedDict):
     trail: list            # what happened, in order
     alert: dict | None     # set once the intake meets the alert's input contract
     route: str             # "", "triage", or "analyst"
+    rejection: str         # why the last answer was refused; shown when the question is asked again
 
 REQUIRED_FOR_ALERT = ["source_ip", "attempt_at", "device_known"]   # the alert's input contract: systems only
 print([s.name for s in MFA_REPORT_SLOTS])
 
-# --- Step 7.5: extract, check, and fill (Listings 7.5 and 7.6) ---
+# --- Step 7.5: extract, check, and fill (Listing 7.6) ---
 class SlotProposal(Contract):
     slot: str
     value: str
@@ -3902,7 +3903,7 @@ RECEIVED = when("2026-09-15T09:05:00Z")        # the help desk received the repo
 print("extractor:", EXTRACT_BACKEND)
 print("identity provider:", idp_latest_mfa_denial("userid122", before=RECEIVED))
 
-# --- Step 7.6: ask, pause, resume (Listings 7.7 to 7.9) ---
+# --- Step 7.6: ask, pause, resume (Listing 7.7) ---
 def accept_answer(slot, expected, answer):
     sender = answer.get("from", "")
     ok_sender = sender.startswith("analyst:") if expected == "analyst" else sender == expected
@@ -3938,15 +3939,16 @@ def ask(state: IntakeState) -> dict:
     request = {"question_id": f"{report.report_id}:{slot.name}", "slot": slot.name, "to": expected,
                "question": slot.question.format(**{"attempt_at": "the time of the prompt", **fields}),
                "choices": slot.choices}
-    while True:
-        answer = interrupt(request)                 # pause; resume here
-        try:
-            value = accept_answer(slot, expected, answer)
-            break
-        except (PermissionError, ValueError) as err:
-            request = {**request, "rejected": str(err)}   # ask again
+    if state.get("rejection"):
+        request["rejected"] = state["rejection"]   # say why the last answer was refused
+    answer = interrupt(request)                     # one interrupt per run of this node
+    try:
+        value = accept_answer(slot, expected, answer)
+    except (PermissionError, ValueError) as err:   # the edge brings the run back to ask()
+        return {"rejection": str(err),
+                "trail": state["trail"] + [{"event": "refused", "slot": slot.name, "reason": str(err)}]}
     return {"values": {**state["values"], slot.name: value.model_dump()},
-            "asked": state["asked"] + [slot.name],
+            "asked": state["asked"] + [slot.name], "rejection": "",
             "trail": state["trail"] + [{"event": "filled", "slot": slot.name, "source": value.source}]}
 
 def to_alert(state: IntakeState) -> dict:
@@ -3965,7 +3967,7 @@ def to_alert(state: IntakeState) -> dict:
 
 def new_intake(report):
     return {"report": report.model_dump(), "values": {}, "asked": [], "status": "COLLECTING",
-            "trail": [], "alert": None, "route": ""}
+            "trail": [], "alert": None, "route": "", "rejection": ""}
 
 def route_intake(state: IntakeState) -> str:
     if state["status"] in ("READY", "EXPIRED"):
@@ -4003,7 +4005,7 @@ print("status:", done["status"], "| alert:", done["alert"])
 for entry in done["trail"]:
     print("  ", entry)
 
-# --- Step 7.7: the trust rule and triage@5.0.0 (Listing 7.10) ---
+# --- Step 7.7: the trust rule and triage@5.0.0 (Listing 7.8) ---
 CORROBORATION_POLICY = {                     # reviewed by the SOC lead, like an instructions file
     "device_known": {"True"},                  # identity provider: the device is known
     "ip_reputation": {"TRUSTED", "BENIGN"},    # threat intelligence: the source IP is clean
@@ -4138,7 +4140,7 @@ trusting_alert = Alert.model_validate(intake_graph.get_state(config2).values["al
 trusting = run_triage_with_intake(trusting_alert, values2, model=TrustingModel())
 print("a model that trusts the claim:", trusting.outcome)
 
-# --- Step 7.8b: the resume gate (Listing 7.12) ---
+# --- Step 7.8b: the resume gate (Listing 7.9) ---
 import threading
 ANSWER_LOCK = threading.Lock()
 
@@ -4201,7 +4203,7 @@ except PermissionError as err:
     after_expiry = f"refused: {err}"
 print("an answer after expiry:", after_expiry)
 
-# --- Step 7.9: self-check and one repair (Listing 7.11) ---
+# --- Step 7.9: self-check and one repair (Listing 7.10) ---
 def decide_with_repair(state, model, instructions, max_repairs=1):
     feedback = None
     for attempt in range(max_repairs + 1):
@@ -4241,7 +4243,7 @@ gave_up = decide_with_repair(copy.deepcopy(evidence), InventsCitation(local_mode
 for name, run in (("fixes it", repaired), ("never fixes it", gave_up)):
     print(f"{name:15} {run.outcome:18}", [(e["type"], e.get("reason", "")[:50]) for e in run.events])
 
-# --- Step 7.10: planning and intake tests ---
+# --- Check your work: planning and intake tests ---
 hd2207 = intake_graph.get_state(config).values
 hd2208 = intake_graph.get_state(config2).values
 report_proposals = extract_offline(report)

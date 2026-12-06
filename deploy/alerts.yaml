@@ -1,0 +1,19 @@
+# Behavior alerts (Chapter 10) and SLO burn-rate alerts (Chapter 12)
+groups:
+- name: aegis-behavior
+  rules:
+  - alert: TriageCloseShareShifted
+    expr: |
+      abs(sum(rate(aegis_decisions_total{agent="triage",decision="CLOSE"}[1h]))
+          / sum(rate(aegis_decisions_total{agent="triage"}[1h]))
+          - aegis:triage_close_share:7d) > 0.10
+    for: 30m
+  - alert: AnalystOverridesRising
+    expr: sum(rate(aegis_analyst_overrides_total[1h])) > 2 * aegis:overrides:7d
+  - alert: GuardrailSpike
+    expr: sum(rate(aegis_guardrail_blocks_total[15m])) > 5 * aegis:guardrail_blocks:7d
+- name: aegis-slo
+  rules:
+  - alert: TriageLatencyBudgetBurn       # 2 percent of a 30-day budget in 1 hour (14.4x), confirmed over 5 minutes
+    expr: |
+      aegis:triage_slow_ratio:1h > 14.4 * 0.05 and aegis:triage_slow_ratio:5m > 14.4 * 0.05

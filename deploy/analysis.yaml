@@ -1,0 +1,24 @@
+# Canary checks on Aegis' own signals (Listing 12.3)
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata: {name: aegis-health}
+spec:
+  metrics:
+    - name: override-rate
+      successCondition: result[0] <= 0.08
+      provider:
+        prometheus:
+          address: http://prometheus:9090
+          query: |
+            sum(rate(aegis_analyst_overrides_total{release="canary"}[2h]))
+            / sum(rate(aegis_decisions_total{release="canary"}[2h]))
+    - name: close-share-shift
+      successCondition: result[0] <= 0.10
+      provider:
+        prometheus:
+          address: http://prometheus:9090
+          query: |
+            abs(sum(rate(aegis_decisions_total{release="canary",agent="triage",decision="CLOSE"}[2h]))
+                / sum(rate(aegis_decisions_total{release="canary",agent="triage"}[2h]))
+              - sum(rate(aegis_decisions_total{release="stable",agent="triage",decision="CLOSE"}[2h]))
+                / sum(rate(aegis_decisions_total{release="stable",agent="triage"}[2h])))

@@ -1,0 +1,12 @@
+{
+  "analysts": [
+    "analyst:a17",
+    "analyst:a22"
+  ],
+  "protected_accounts": [
+    "user:userid131"
+  ],
+  "corporate_ranges": [
+    "192.0.2.8/29"
+  ]
+}

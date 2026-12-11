@@ -24,7 +24,7 @@ LABELS = {
     "INTAKE_EXPIRED": "Intake expired", "ROUTED_TO_ANALYST": "Routed to an analyst",
     "DECISION_ACCEPTED": "Decision accepted", "DECISION_REJECTED": "Decision rejected",
     "PLAN_ACCEPTED": "Plan accepted", "TOOL_COMPLETED": "Step finished", "PLAN_REVISED": "Plan revised",
-    "RUN_FINISHED": "Run finished",
+    "RUN_FINISHED": "Run finished", "ANALYST_DECIDED": "Analyst decided",
 }
 
 st.set_page_config(page_title="Aegis", page_icon=None, layout="wide")
@@ -165,6 +165,16 @@ INTAKE_SHAPE = {"nodes": ["collect", "ask", "to_alert"],
                           ["ask", "to_alert", True], ["to_alert", "__end__", False]]}
 
 
+NEEDS_A_PERSON = {"WAITING_FOR_HUMAN", "REJECTED_OR_FAILED", "EXPIRED"}
+
+
+def awaiting(evts) -> bool:
+    """The run finished without an agent's decision, and no analyst has decided it yet."""
+    finished = next((e["data"] for e in reversed(evts) if e["type"] == "RUN_FINISHED"), None)
+    return (finished is not None and finished["outcome"] in NEEDS_A_PERSON
+            and not any(e["type"] == "ANALYST_DECIDED" for e in evts))
+
+
 def map_dot(evts, g):
     """A Graphviz map of the run. The intake part is drawn from the graph LangGraph compiled."""
     types = [e["type"] for e in evts]
@@ -179,9 +189,10 @@ def map_dot(evts, g):
              "ask": "now" if paused else ("done" if intake_done else "todo"),
              "to_alert": "done" if intake_done else "todo",
              "triage": "done" if triage else ("now" if "INTAKE_READY" in types and not finished else "todo"),
-             "analyst": "done" if "ROUTED_TO_ANALYST" in types else "todo",
+             "analyst": "done" if "ANALYST_DECIDED" in types else ("now" if awaiting(evts) else "todo"),
              "end": "done" if finished else "todo"}
-    final = (inv or triage or {}).get("status") or (finished or {}).get("outcome")
+    by_analyst = data("ANALYST_DECIDED")
+    final = (by_analyst or {}).get("decision") or (inv or triage or {}).get("status") or (finished or {}).get("outcome")
     labels = {"report": "Employee\\nreport", "collect": "collect", "to_alert": "to_alert",
               "ask": "ask" + (f"\\npaused for {g.get('waiting_for') or 'an answer'}" if paused else ""),
               "triage": "Triage" + (f"\\n{triage['status']}" if triage else ""),
@@ -388,6 +399,10 @@ def analyst_view():
                 st.write(f"{line}: {d['step_id']} {d['tool']}" + (f" ({d['items']} item{'s' if d['items'] != 1 else ''})" if d.get("items") is not None else ""))
             elif e["type"] == "RUN_FINISHED":
                 st.write(f"**{line}**: {d['outcome']}")
+            elif e["type"] == "ANALYST_DECIDED":
+                with st.container(border=True):
+                    st.write(f"**{line}: {d['decision']}**, by {d['by']}")
+                    st.write(d["note"])
             elif e["type"] != "PLAN_ACCEPTED":
                 st.write(f"**{line}**")
 
@@ -415,6 +430,19 @@ def analyst_view():
                 if resp is not None and not resp.ok:
                     st.error(resp.json().get("detail"))
                 st.rerun()
+        if awaiting(events):
+            st.subheader("Your decision")
+            st.write("Aegis handed this case to a person. Decide it, and say why. "
+                     "The employee sees only the outcome, not your note.")
+            note = st.text_area("Reason (at least 10 characters)", key=f"note-{report_id}")
+            close, escalate = st.columns(2)
+            for col, decision, label in ((close, "CLOSE", "Close as benign"), (escalate, "ESCALATE", "Open an incident")):
+                if col.button(label, key=f"{report_id}-{decision}", disabled=len(note.strip()) < 10):
+                    resp = call("POST", f"/runs/{report_id}/disposition", headers,
+                                json={"decision": decision, "note": note.strip()})
+                    if resp is not None and not resp.ok:
+                        st.error(resp.json().get("detail"))
+                    st.rerun()
     with right:
         st.subheader("Timeline")
         timeline = st.empty()

@@ -1,11 +1,14 @@
-# What the Chapter 7 UI needs on your own computer (Python 3.11 or later). All open source.
+# What the Chapter 7 console needs on your own computer (Python 3.11 or later). All open source.
 fastapi>=0.115,<1
 uvicorn>=0.30,<1
-streamlit>=1.45,<2
+pydantic>=2,<3
 requests>=2.31,<3
-pydantic>=2.7,<3
-langgraph>=0.4,<3
-langgraph-checkpoint-sqlite>=2,<5
+streamlit>=1.45,<2
+httpx>=0.27,<1
+langgraph>=1.0.10,<2
+langgraph-checkpoint-sqlite>=3.0.1,<4
+pytest>=8,<10
+# Aegis itself (aegis_runtime.py)
 sqlite-vec>=0.1.6,<1
 ollama>=0.4,<1
 pandas>=2,<3

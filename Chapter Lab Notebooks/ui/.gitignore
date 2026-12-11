@@ -1,0 +1,8 @@
+# written while the console runs
+*.sqlite3*
+aegis_lab.db*
+aegis_audit.jsonl
+lab_progress.json
+signin_*.png
+*.log
+.streamlit/

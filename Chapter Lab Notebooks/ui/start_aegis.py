@@ -1,12 +1,11 @@
-"""Start Aegis's Chapter 7 UI on your own computer: the API, the UI, and a browser tab.
+"""Start Aegis's Chapter 7 console on your own computer: the API, the console, and a browser tab.
 
     python start_aegis.py                 # the scripted model: every run gives the chapter's results
     python start_aegis.py --model gemma   # Gemma, if Ollama is running here with gemma4:e4b
 
-Press Ctrl+C in this window to stop both programs.
+Run it from a clone of the repository, so Aegis reads the lab's data and config. Press Ctrl+C to stop.
 """
 import argparse
-import json
 import os
 import subprocess
 import sys
@@ -16,7 +15,7 @@ import webbrowser
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-API, UI = "http://127.0.0.1:8000", "http://localhost:8501"
+API_PORT, UI_PORT = 8002, 8505
 
 
 def up(url):
@@ -28,62 +27,38 @@ def up(url):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Start the Aegis API and UI.")
+    parser = argparse.ArgumentParser(description="Start the Aegis API and console.")
     parser.add_argument("--model", choices=["scripted", "gemma"], default="scripted")
     parser.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     args = parser.parse_args()
-
-    env = dict(os.environ, AEGIS_UI_MODEL=args.model)
-    settings = HERE / "aegis_settings.json"          # written by the notebook: where Aegis reads its files
-    if settings.exists():
-        for name, value in json.loads(settings.read_text()).items():
-            env.setdefault(name, value)               # a variable you set yourself wins
-
-    if up(f"{API}/health") or up(f"{UI}/_stcore/health"):
-        sys.exit("Something is already using port 8000 or 8501. Stop it (or close the other window) and try again.")
-
-    log = open(HERE / "api.log", "w")
-    api = subprocess.Popen([sys.executable, "-m", "uvicorn", "aegis_api:app", "--host", "127.0.0.1",
-                            "--port", "8000"], cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT)
-    print("Starting the Aegis API (it loads Aegis, about ten seconds)...")
-    for _ in range(90):
-        if api.poll() is not None:
-            sys.exit(f"The API stopped. Read {HERE / 'api.log'}.")
-        try:
-            with urllib.request.urlopen(f"{API}/health", timeout=2) as response:
-                health = json.loads(response.read())
-            if health["ready"] or health["error"]:
-                break
-        except OSError:
-            pass
+    env = dict(os.environ, AEGIS_WORKFLOW_ENGINE="langgraph", AEGIS_ADAPTER_MODEL=args.model,
+               AEGIS_TRIAGE_HANDLER="aegis_ch6_adapter:triage",          # the real Triage and Investigation
+               AEGIS_INVESTIGATION_HANDLER="aegis_ch6_adapter:investigate",
+               AEGIS_API_URL=f"http://127.0.0.1:{API_PORT}")
+    api = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.api:app", "--host", "127.0.0.1",
+                            "--port", str(API_PORT)], cwd=HERE, env=env,
+                           stdout=open(HERE / "api.log", "w"), stderr=subprocess.STDOUT)
+    for _ in range(30):
+        if up(f"http://127.0.0.1:{API_PORT}/docs") or api.poll() is not None:
+            break
         time.sleep(1)
-    else:
-        api.terminate()
-        sys.exit(f"The API didn't load within 90 seconds. Read {HERE / 'api.log'}.")
-    if health["error"]:
-        api.terminate()
-        sys.exit(f"The API couldn't load Aegis: {health['error']}")
-    print(f"API ready ({health['mode']} model).")
-
-    ui = subprocess.Popen([sys.executable, "-m", "streamlit", "run", "aegis_ui.py", "--server.port", "8501",
+    ui = subprocess.Popen([sys.executable, "-m", "streamlit", "run", "app/ui.py", "--server.port", str(UI_PORT),
                            "--server.address", "localhost", "--server.headless", "true",
                            "--browser.gatherUsageStats", "false"], cwd=HERE, env=env)
     for _ in range(30):
-        if up(f"{UI}/_stcore/health"):
+        if up(f"http://localhost:{UI_PORT}/_stcore/health"):
             break
         time.sleep(1)
-    print(f"\nAegis is running at {UI}\nPress Ctrl+C here to stop it.\n")
+    print(f"Aegis is running at http://localhost:{UI_PORT} ({args.model} model). Press Ctrl+C to stop.")
     if not args.no_browser:
-        webbrowser.open(UI)
+        webbrowser.open(f"http://localhost:{UI_PORT}")
     try:
-        while api.poll() is None and ui.poll() is None:
-            time.sleep(1)
+        ui.wait()
     except KeyboardInterrupt:
         pass
     finally:
         for proc in (ui, api):
             proc.terminate()
-        print("Stopped.")
 
 
 if __name__ == "__main__":

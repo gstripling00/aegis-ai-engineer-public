@@ -245,6 +245,21 @@ class AnswerIn(BaseModel):
     value: str
 
 
+class DispositionIn(BaseModel):
+    decision: str = Field(pattern="^(CLOSE|ESCALATE)$")
+    note: str = Field(min_length=10, max_length=500)    # why: the record has to say
+
+
+NEEDS_A_PERSON = {"WAITING_FOR_HUMAN", "REJECTED_OR_FAILED", "EXPIRED"}
+
+
+def awaiting_analyst(run: Run) -> bool:
+    """A finished run that no agent decided, and that no analyst has decided yet."""
+    finished = next((e for e in reversed(run.events) if e["type"] == "RUN_FINISHED"), None)
+    return (finished is not None and finished["data"]["outcome"] in NEEDS_A_PERSON
+            and not any(e["type"] == "ANALYST_DECIDED" for e in run.events))
+
+
 @app.get("/health")
 def health():
     return {**STATUS, "mode": MODE}
@@ -325,6 +340,23 @@ def expire(report_id: str, who: dict = Depends(caller)):
     except ValueError as err:
         raise HTTPException(409, str(err))
     return {"expired": True}
+
+
+@app.post("/runs/{report_id}/disposition")
+def disposition(report_id: str, body: DispositionIn, who: dict = Depends(caller)):
+    """An analyst decides a case Aegis handed to a person. The decision, the analyst, and the reason are recorded."""
+    ready()
+    if who["role"] != "analyst":
+        raise HTTPException(403, "Only an analyst decides a case")
+    run = RUNS.get(report_id)
+    if run is None:
+        raise HTTPException(404, "No such case")
+    if not awaiting_analyst(run):
+        raise HTTPException(409, "This case isn't waiting for an analyst")
+    run.emit("ANALYST_DECIDED", {"by": f"analyst:{who['id']}", "decision": body.decision, "note": body.note},
+             {"status": "The security team reviewed your report and closed it." if body.decision == "CLOSE"
+                        else "The security team opened an incident from your report and will contact you."})
+    return {"decided": body.decision}
 
 
 @app.get("/cases")

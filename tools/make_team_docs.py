@@ -59,7 +59,7 @@ RUNBOOK_UPDATE = {
 }
 RULES = {
     "RPT-REGULATOR-NOTICE@v1.docx": ("RPT-REGULATOR-NOTICE", "v1", "Regulator notification", [
-        "1. When this applies. A confirmed breach of personal data held by the organization.",
+        "1. Applies to. Any confirmed breach of personal data the organization holds.",
         "2. Deadline. Notify the data protection regulator within 72 hours of confirming the breach, "
         "even if the investigation is still open.",
         "3. Approval. The CISO and legal counsel approve the notice before it is sent. "

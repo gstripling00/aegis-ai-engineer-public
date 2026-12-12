@@ -5273,13 +5273,7 @@ for line in transcript:
 print("recommendation:", [(a.action, a.target) for a in reviewed.actions], "| watch:", reviewed.watch_only)
 
 # --- Step 8.15a: each new agent's team brings its own documents (Listing 8.15) ---
-import csv, io, subprocess, sys
-TEAM_PACKAGES = ["llama-index-core==0.14.26", "llama-index-readers-file==0.8.0", "pypdf==6.21.4",
-                 "langchain-core==1.9.4", "langchain-text-splitters==1.2.0", "docx2txt==0.9"]
-try:
-    import llama_index.core, langchain_core, langchain_text_splitters, docx2txt   # noqa: F401
-except ImportError:                                   # Colab: this step's two frameworks, pinned like everything else
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", *TEAM_PACKAGES], check=True)
+import csv, io
 
 TEAMS = {   # who owns the documents, how they arrive, which framework the team runs, and which agent reads them
     "it_ops": {"owner": "it-operations", "arrives_as": "PDF", "framework": "LlamaIndex IngestionPipeline",
@@ -5306,7 +5300,7 @@ def receive(team, folder="", manifest="manifest.csv"):
         (INBOX / team / r["file"]).write_bytes(fetch_bytes(f"{base}/{r['file']}"))
     return {r["file"]: r for r in rows}
 
-class Quarantined(Exception):
+class Quarantined(ValueError):
     def __init__(self, key, reason):
         super().__init__(reason)
         self.key, self.reason = key, reason
@@ -5372,6 +5366,13 @@ for team, t in TEAMS.items():
     print(f"{team:<11} {t['owner']:<17} {t['arrives_as']:<5} {t['framework']:<29} read by {t['reader']}")
 
 # --- Step 8.15b: IT operations' runbooks through LlamaIndex (Listing 8.16) ---
+import subprocess, sys
+TEAM_PACKAGES = ["llama-index-core==0.14.26", "llama-index-readers-file==0.8.0", "pypdf==6.21.4",
+                 "langchain-core==1.9.4", "langchain-text-splitters==1.2.0", "docx2txt==0.9"]
+try:
+    import llama_index.core, langchain_core, langchain_text_splitters, docx2txt   # noqa: F401
+except ImportError:                                   # Colab: this step's two frameworks, pinned like everything else
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", *TEAM_PACKAGES], check=True)
 from llama_index.core import SimpleDirectoryReader
 from llama_index.core.ingestion import IngestionPipeline, DocstoreStrategy
 from llama_index.core.node_parser import SentenceSplitter

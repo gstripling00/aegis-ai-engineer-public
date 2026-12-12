@@ -19,7 +19,7 @@ class Release(Contract):
         body = self.model_dump(exclude={"release_id"})
         return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
 
-ACTIVE = ["base@1.0.0", "triage@5.0.0", "investigation@1.0.0", "remediation@1.0.0", "reporting@1.0.0"]
+ACTIVE = ["base@1.0.0", "triage@5.1.0", "investigation@1.0.0", "remediation@1.0.0", "reporting@1.0.0"]
 STABLE = Release(
     release_id="r12.1",
     instructions={k: APPROVED_INSTRUCTIONS[k] for k in ACTIVE},

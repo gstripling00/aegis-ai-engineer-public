@@ -60,3 +60,34 @@ def test_claim_goes_to_investigation_which_cites_policy(client):
                                                     'retrieve_playbook']
     assert any('@' in e for e in inv['evidence_ids'])                                   # a policy section is cited
     assert client.post(f'/analyst/runs/{tid}/soc/execute', headers=SOC, json=alert).status_code == 409
+
+
+def test_identity_provider_alert_starts_without_a_report(client):
+    assert client.post('/analyst/idp_alerts', json={'event_id': 'evt-99999'}, headers=SOC).status_code == 404
+    raised = client.post('/analyst/idp_alerts', json={'event_id': 'evt-00027'}, headers=SOC)
+    assert raised.status_code == 200
+    tid = raised.json()['thread_id']
+    assert tid == 'IDP-00027'
+    assert client.post('/analyst/idp_alerts', json={'event_id': 'evt-00027'}, headers=SOC).status_code == 409
+    # the employee didn't report it, but the question finds them
+    waiting = client.get('/employee/questions', headers=EMP).json()['open']
+    assert [q['id'] for q in waiting] == [tid]
+    rec = client.get(f'/runs/{tid}', headers=EMP).json()
+    assert rec['source'] == 'idp_alert' and rec['question'] == 'Did you start a sign-in at 2026-09-07T20:36:00Z?'
+    assert client.post(f'/runs/{tid}/answers', headers=EMP, json={
+        'question_id': rec['question_id'], 'version': rec['version'], 'answer': 'Yes'}).status_code == 200
+    # the alert is the event the identity provider named, not the latest denied prompt
+    found = client.get(f'/analyst/runs/{tid}/soc/lookup', headers=SOC).json()
+    assert (found['source_ip'], found['outcome'], found['device_known']) == ('203.0.113.88', 'SUCCESS', False)
+    alert = {'alert_id': found['alert_id'], 'user_id': 'userid122', 'source_ip': found['source_ip'],
+             'event_time': found['attempt_at'].replace('Z', '+00:00'), 'country': found['country'],
+             'device_id': found['device_id'], 'alert_type': 'suspicious_login'}
+    forged = client.post(f'/analyst/runs/{tid}/soc/execute', headers=SOC, json={**alert, 'source_ip': '198.51.100.4'})
+    assert forged.status_code == 422
+    ran = client.post(f'/analyst/runs/{tid}/soc/execute', headers=SOC, json=alert).json()
+    assert ran['triage']['status'] == 'NEEDS_INVESTIGATION' and ran['triage']['claim'] == 'yes'
+    assert ran['investigation']['status'] == 'ESCALATE' and all(s['done'] for s in ran['investigation']['plan'])
+    # R15: the employee's yes can't close it
+    version = client.get(f'/runs/{tid}', headers=SOC).json()['version']
+    closed = client.post(f'/analyst/runs/{tid}/review', headers=SOC, json={'decision': 'close', 'version': version})
+    assert closed.status_code == 422 and 'R15' in closed.json()['detail']

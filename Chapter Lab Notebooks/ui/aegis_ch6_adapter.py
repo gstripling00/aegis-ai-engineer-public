@@ -11,7 +11,8 @@ user directory, the policy and playbook library, the incident history, and the g
 skills. Aegis's own harness validates every tool call, every decision, every citation, and R15.
 
 Three rules this adapter adds at the boundary:
-  1. The alert comes from the authentication logs. The analyst's form is checked against them, never trusted.
+  1. The alert comes from the authentication logs: the latest denied sign-in an employee reported, or the
+     exact sign-in an identity provider alert names. The analyst's form is checked against them, never trusted.
   2. The employee's answer goes in as a claim (source "user"), which R15 never lets close a case on its own.
   3. CLOSE or LOW reaches the app only with the harness's own corroboration check behind it.
 """
@@ -84,19 +85,57 @@ def _run(fn, *args):
 
 
 # ---------------------------------------------------------------- what the systems say
+def _row(row):
+    """One sign-in from the identity provider's log, in the shape the app and Triage use."""
+    return {'event_id': row.get('event_id', ''), 'user_id': row.get('user_id', ''),
+            'source_ip': row['source_ip'], 'attempt_at': row['timestamp'],
+            'device_known': row.get('new_device') == 'false', 'device_id': row.get('device_id', ''),
+            'country': row.get('country_code', ''), 'outcome': row.get('outcome', ''),
+            'mfa_result': row.get('mfa_result', ''), 'application': row.get('application', '')}
+
+
 def _signin(user_id):
     """The latest denied MFA sign-in for this user, from the identity provider's log."""
     event = _A['idp_latest_mfa_denial'](user_id, before=int(time.time()))
     if event is None:
         return None
     rows = _A['fetch_csv']('login_history.csv', set(_A['LOGIN_FIELDS']) | {'user_id'})
-    row = next((r for r in rows if r['user_id'] == user_id and r['timestamp'] == event['attempt_at']), {})
-    return {**event, 'device_id': row.get('device_id', ''), 'country': row.get('country_code', '')}
+    row = next((r for r in rows if r['user_id'] == user_id and r['timestamp'] == event['attempt_at']), None)
+    return {**event, **(_row(row) if row else {'device_id': '', 'country': ''})}
+
+
+def _event(event_id):
+    """The one sign-in an identity provider alert names, from the same log. None if the log has no such event."""
+    rows = _A['fetch_csv']('login_history.csv', set(_A['LOGIN_FIELDS']) | {'user_id', 'event_id'})
+    row = next((r for r in rows if r.get('event_id') == event_id), None)
+    return _row(row) if row else None
 
 
 def lookup(user_id: str):
     """What the authentication logs show, so the analyst's form starts from the system's record."""
     return _run(_signin, user_id)
+
+
+def lookup_event(event_id: str):
+    """The sign-in an identity provider alert is about, read from the authentication logs."""
+    return _run(_event, event_id)
+
+
+def _case_event(alert, case_id):
+    """The sign-in this case is about: the alert's own event, or the latest denial the employee reported."""
+    from app import store
+    record = store.case(case_id) if case_id else None
+    if record and record.get('event_id'):
+        event = _event(record['event_id'])
+        if event is None:
+            raise ValueError(f"The authentication logs show no event {record['event_id']}")
+        if event['user_id'] != alert['user_id']:
+            raise ValueError(f"Event {record['event_id']} is not a sign-in by {alert['user_id']}")
+        return event
+    event = _signin(alert['user_id'])
+    if event is None:
+        raise ValueError(f"The authentication logs show no denied sign-in for {alert['user_id']}")
+    return event
 
 
 def _evidence(observations):
@@ -119,9 +158,7 @@ def triage(alert: dict, case_id: str | None = None):
 
 
 def _triage(alert, case_id):
-    event = _signin(alert['user_id'])
-    if event is None:
-        raise ValueError(f"The authentication logs show no denied sign-in for {alert['user_id']}")
+    event = _case_event(alert, case_id)
     if alert['source_ip'] != event['source_ip']:
         raise ValueError(f"The authentication logs show {event['source_ip']}, not {alert['source_ip']}")
     if _A['load_incident'](_A['DB'], alert['alert_id'], _A['reader'])[0] is not None:
@@ -133,8 +170,10 @@ def _triage(alert, case_id):
         claim = CLAIMS.get((store.case(case_id) or {}).get('answer'))
         if claim:
             values['user_initiated'] = {'value': claim, 'source': 'user'}
+    succeeded = event.get('outcome') == 'SUCCESS'          # a denied prompt, or a sign-in that got through
     aegis_alert = _A['Alert'](alert_id=alert['alert_id'], user_id=alert['user_id'], source_ip=event['source_ip'],
-                              failed_attempts=1, successful_attempts=0, device_known=event['device_known'])
+                              failed_attempts=0 if succeeded else 1, successful_attempts=1 if succeeded else 0,
+                              device_known=event['device_known'])
     result = _A['run_triage_with_intake'](aegis_alert, values)
     if result.decision is None:
         raise RuntimeError(f'Triage produced no accepted decision ({result.outcome})')

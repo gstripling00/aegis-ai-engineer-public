@@ -76,3 +76,9 @@ def test_analyst_queue_reports_real_status():
     found = next(x for x in queue if x['id'] == tid)
     assert found['status'] == 'AWAITING_ANALYST'
     assert 'answer' not in found  # queue returns a minimal case summary
+
+
+def test_only_an_analyst_can_raise_an_identity_provider_alert():
+    assert client.post('/analyst/idp_alerts', json={'event_id': 'evt-00027'}, headers=EMP).status_code == 403
+    assert client.post('/analyst/idp_alerts', json={'event_id': 'not-an-event'}, headers=SOC).status_code == 422
+    assert client.get('/employee/questions', headers=SOC).status_code == 403

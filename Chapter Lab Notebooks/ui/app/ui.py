@@ -92,6 +92,7 @@ CHECKLIST = [
     ('forged', "Try to hand off an alert the authentication logs don't show"),
     ('handed_off', 'Hand the case to Triage and Investigation'),
     ('reviewed', 'Complete a review: escalate or close'),
+    ('idp_alert', 'Raise an identity provider alert, then answer it as the employee'),
     ('replayed', 'Try to answer the same question twice'),
     ('trespassed', 'Try to open the analyst queue as the employee'),
 ]
@@ -113,13 +114,15 @@ def checklist():
     done = progress()
     queue, _ = request('GET', '/analyst/intakes', 'SOC analyst')   # lab scaffolding reads the queue to tick items
     cases = (queue or {}).get('cases', [])
-    if cases:
+    if any(c.get('source', 'report') == 'report' for c in cases):
         done.add('sent')
     if any(c['status'] in ('AWAITING_ANALYST', 'RESUME_PENDING', 'REVIEW_PENDING', 'ESCALATED', 'CLOSED')
            for c in cases):
         done.add('answered')
     if any(c['status'] in ('ESCALATED', 'CLOSED') for c in cases):
         done.add('reviewed')
+    if any(c.get('source') == 'idp_alert' and c['status'] != 'WAITING_FOR_EMPLOYEE' for c in cases):
+        done.add('idp_alert')
     with CHECKLIST_BOX.container():
         st.markdown(f"#### Lab checklist · {sum(k in done for k, _ in CHECKLIST)} of {len(CHECKLIST)}")
         for key, text in CHECKLIST:
@@ -148,7 +151,8 @@ def map_dot(rec, intake, soc_shape, soc_run, handlers):
              'end': 'done' if finished else 'todo'}
     if at_ask and not follow_up:
         state['ask'] = 'now'
-    labels = {'report': 'Employee\\nreport', 'prepare': 'prepare', 'record_claim': 'record_claim',
+    origin = 'Identity provider\\nalert' if rec.get('source') == 'idp_alert' else 'Employee\\nreport'
+    labels = {'report': origin, 'prepare': 'prepare', 'record_claim': 'record_claim',
               'ask': 'ask\\n' + ('follow-up, paused for the employee' if follow_up
                                  else 'paused for the employee' if at_ask
                                  else 'resume pending' if status == 'RESUME_PENDING' else ''),
@@ -311,8 +315,14 @@ def hand_off(case_id, rec):
     if err:
         st.error(f'Could not read the authentication logs ({err}).')
         return
-    st.caption(f"From the authentication logs: {found['user_id']} was sent an MFA prompt at {found['attempt_at']} "
-               f"from {found['source_ip']} ({found['country']}, device {found['device_id']}), and denied it. "
+    if found.get('outcome') == 'SUCCESS':
+        what = (f"signed in to {found.get('application') or 'an app'} at {found['attempt_at']} from {found['source_ip']} "
+                f"({found['country']}, {'known' if found.get('device_known') else 'new'} device {found['device_id']}), "
+                f"with MFA approved. The identity provider flagged it")
+    else:
+        what = (f"was sent an MFA prompt at {found['attempt_at']} from {found['source_ip']} "
+                f"({found['country']}, device {found['device_id']}), and denied it")
+    st.caption(f"From the authentication logs: {found['user_id']} {what}. "
                'Aegis builds the alert from these logs. Change the IP to see what happens.')
     with st.form(f'handoff-{case_id}'):
         left, right = st.columns(2)
@@ -403,6 +413,13 @@ if 'thread_id' not in st.session_state:
     st.session_state.thread_id = ''
 
 if view == 'Employee':
+    waiting, _ = request('GET', '/employee/questions', view)
+    for item in (waiting or {}).get('open', []):
+        if item['source'] == 'idp_alert' and item['id'] != st.session_state.thread_id:
+            st.warning(f"**The security team has a question about a sign-in on your account** ({item['id']}).")
+            if st.button(f"Answer it", key=f"open-{item['id']}"):
+                st.session_state.thread_id = item['id']
+                st.rerun()
     st.subheader('Report a sign-in concern')
     report = st.text_area('What happened?', value='I got a weird sign-in prompt.')
     if st.button('Submit report', type='primary'):
@@ -420,6 +437,9 @@ if view == 'Employee':
             st.warning(err)
         else:
             st.metric('Current status', status_label(rec['status']))
+            if rec.get('source') == 'idp_alert':
+                st.caption('You didn\'t report this. The identity provider flagged a sign-in on your account, '
+                           'and Aegis needs one answer from you.')
             if rec.get('question_id'):
                 st.write('**Aegis asks**')
                 st.info(rec['question'])
@@ -490,8 +510,18 @@ else:
                 'and the policy and playbook library. Employee answers are unverified claims.')
     else:
         st.info(f"**Workflow:** {info['workflow_engine']} · **Chapter 6 handlers:** {info.get('handler_type','NOT_CONFIGURED')}. Employee answers are unverified claims.")
-    if st.button('Refresh dashboard'):
+    left, right = st.columns([1, 3])
+    if left.button('Refresh dashboard'):
         st.rerun()
+    if right.button('Simulate identity provider alert', help='The identity provider flags evt-00027: a successful '
+                    'sign-in for userid122 from a new phone in Brazil. No one reports it.'):
+        data, err = request('POST', '/analyst/idp_alerts', view, timeout=200, json={'event_id': 'evt-00027'})
+        if err:
+            code, _, detail = err.partition(': ')
+            (st.info if code == '409' else st.error)(f'{detail}.' if code == '409' else f'Refused ({code}). {detail}')
+        else:
+            st.session_state.thread_id = data['thread_id']
+            st.rerun()
 
     response, err = request('GET', '/analyst/intakes', view)
     if err:
@@ -508,13 +538,14 @@ else:
     st.caption('Counts reflect up to 100 most recent demo intakes, not enterprise SOC alert volume.')
 
     if not cases:
-        st.info('No intakes yet. Use the Employee view to create a report.')
+        st.info('No intakes yet. Use the Employee view to create a report, or simulate an identity provider alert.')
         st.stop()
 
     st.markdown('#### Intake queue')
     queue_rows = [
         {'Case': item['id'], 'Status': status_label(item['status']),
-         'Reporter': item['owner'], 'Report preview': item['report'][:90]}
+         'Source': 'Identity provider' if item.get('source') == 'idp_alert' else 'Employee report',
+         'Account': item['owner'], 'Report or alert': item['report'][:90]}
         for item in cases
     ]
     st.dataframe(queue_rows, use_container_width=True, hide_index=True)
@@ -557,7 +588,7 @@ else:
     with tab1:
         left, right = st.columns([2, 1])
         with left:
-            st.markdown('**Employee report**')
+            st.markdown('**Identity provider alert**' if rec.get('source') == 'idp_alert' else '**Employee report**')
             st.write(rec['report'])
             st.markdown('**Employee response**')
             if rec.get('answer'):
@@ -578,7 +609,7 @@ else:
     with tab2:
         st.markdown('**Intake workflow milestones**')
         milestones = [
-            ('Report captured', 'INTAKE_CREATED' in event_types),
+            ('Alert received' if rec.get('source') == 'idp_alert' else 'Report captured', 'INTAKE_CREATED' in event_types),
             ('Clarification requested', 'QUESTION_REQUESTED' in event_types),
             ('Answer recorded', 'ANSWER_RECORDED' in event_types),
             ('LangGraph resumed', 'GRAPH_RESUMED' in event_types if rec.get('mode') == 'langgraph' else rec['status'] == 'AWAITING_ANALYST'),
@@ -602,6 +633,8 @@ else:
     with tab3:
         st.markdown('**Evidence inventory**')
         st.dataframe([
+            {'Source': 'Identity provider alert', 'Available': 'Yes', 'Trust': 'System record', 'Citable incident evidence': 'Not yet'}
+            if rec.get('source') == 'idp_alert' else
             {'Source': 'Employee report', 'Available': 'Yes', 'Trust': 'Unverified self-report', 'Citable incident evidence': 'Not yet'},
             {'Source': 'Employee answer', 'Available': 'Yes' if rec.get('answer') else 'No', 'Trust': 'Unverified claim', 'Citable incident evidence': 'Not yet'},
         ] + evidence_rows(case_id), use_container_width=True, hide_index=True)

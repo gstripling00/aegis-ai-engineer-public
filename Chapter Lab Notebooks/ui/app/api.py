@@ -44,6 +44,12 @@ class Report(BaseModel):
     report: str = Field(min_length=5, max_length=1000)
 
 
+class IdpAlert(BaseModel):
+    """What an identity provider sends: which sign-in it flagged. Everything else comes from the logs."""
+    model_config = ConfigDict(extra='forbid')
+    event_id: str = Field(pattern=r'^evt-[0-9]{3,8}$')
+
+
 class Answer(BaseModel):
     question_id: str
     answer: Literal['Yes', 'No', 'Not sure']
@@ -138,6 +144,55 @@ def submit(payload: Report, x_demo_key: str = Header(default='')):
     return {'thread_id':case_id, 'status':'WAITING_FOR_EMPLOYEE','engine':mode}
 
 
+@app.post('/analyst/idp_alerts')
+def raise_idp_alert(payload: IdpAlert, x_demo_key: str = Header(default='')):
+    """Stands in for the identity provider's webhook: open a case from a flagged sign-in, with no report.
+
+    The alert names an event; the case is built from the authentication logs, so the employee's first
+    question is whether that sign-in was theirs. In production the identity provider authenticates the
+    webhook itself; in this lab only the analyst may raise one."""
+    role, _ = actor(x_demo_key)
+    if role != 'analyst': raise HTTPException(403, 'Analyst-only endpoint')
+    module = handler_module()
+    if module is None or not hasattr(module, 'lookup_event'):
+        raise HTTPException(503, 'No connected harness can read the authentication logs')
+    try:
+        event = module.lookup_event(payload.event_id)
+    except Exception as exc:
+        raise HTTPException(503, f'Could not read the authentication logs: {exc}') from exc
+    if not event:
+        raise HTTPException(404, f'The authentication logs show no event {payload.event_id}')
+    case_id = 'IDP-' + payload.event_id.split('-', 1)[1]
+    if store.case(case_id):
+        raise HTTPException(409, f'Alert {case_id} has already been raised')
+    outcome = {'SUCCESS': 'successful', 'FAILURE': 'failed'}.get(event['outcome'], event['outcome'].lower())
+    summary = (f"Identity provider alert: {outcome} sign-in to {event['application'] or 'an app'} "
+               f"at {event['attempt_at']} from {event['source_ip']} ({event['country']}, "
+               f"{'known' if event['device_known'] else 'new'} device {event['device_id']}), MFA {event['mfa_result'].lower()}.")
+    question = f"Did you start a sign-in at {event['attempt_at']}?"    # the user_initiated slot's reviewed template
+    mode = 'langgraph' if ENGINE == 'langgraph' else 'legacy'
+    if mode == 'langgraph':
+        engine = workflow()
+    store.create_case(event['user_id'], summary, mode=mode, source='idp_alert', event_id=payload.event_id,
+                      case_id=case_id, question=question)
+    if mode == 'langgraph':
+        try:
+            engine.begin(store.case(case_id))
+            store.mark_graph_started(case_id)
+        except Exception as exc:
+            store.mark_graph_start_failed(case_id)
+            raise HTTPException(503, 'Graph initialization failed; see API logs') from exc
+    return {'thread_id': case_id, 'alert_id': f'ALT-{case_id}', 'status': 'WAITING_FOR_EMPLOYEE', 'engine': mode}
+
+
+@app.get('/employee/questions')
+def employee_questions(x_demo_key: str = Header(default='')):
+    """Open questions for the signed-in employee, including ones about alerts they didn't report."""
+    role, identity = actor(x_demo_key)
+    if role != 'employee': raise HTTPException(403, 'Employee endpoint')
+    return {'open': store.open_questions(identity)}
+
+
 @app.get('/analyst/intakes')
 def analyst_queue(x_demo_key: str = Header(default='')):
     role, _ = actor(x_demo_key)
@@ -151,7 +206,7 @@ def status(thread_id: str, x_demo_key: str = Header(default='')):
     if not record: raise HTTPException(404, 'Unknown run')
     role = view(record, x_demo_key)
     if role == 'employee':
-        return {k:record[k] for k in ('id','report','status','question_id','question','version')}
+        return {k:record[k] for k in ('id','report','status','question_id','question','version','source')}
     return record
 
 
@@ -269,12 +324,20 @@ def soc_lookup(thread_id: str, x_demo_key: str = Header(default='')):
     if module is None or not hasattr(module, 'lookup'):
         raise HTTPException(503, 'No connected harness can read the authentication logs')
     try:
-        found = module.lookup(record['owner'])
+        found = logged_event(module, record)
     except Exception as exc:
         raise HTTPException(503, f'Could not read the authentication logs: {exc}') from exc
     if not found:
-        raise HTTPException(404, 'The authentication logs show no denied sign-in for this user')
-    return {'alert_id': f"ALT-{thread_id}", 'user_id': record['owner'], **found}
+        raise HTTPException(404, 'The authentication logs show no denied sign-in for this user'
+                            if not record.get('event_id') else f"The authentication logs show no event {record['event_id']}")
+    return {**found, 'alert_id': f"ALT-{thread_id}", 'user_id': record['owner'], 'source': record.get('source', 'report')}
+
+
+def logged_event(module, record):
+    """The sign-in a case is about: the event an identity provider alert names, or the latest denial."""
+    if record.get('event_id'):
+        return module.lookup_event(record['event_id']) if hasattr(module, 'lookup_event') else None
+    return module.lookup(record['owner'])
 
 
 @app.post('/analyst/runs/{thread_id}/soc/execute')
@@ -292,7 +355,7 @@ def run_soc(thread_id: str, payload: VerifiedAlert, x_demo_key: str = Header(def
     module = handler_module()
     if module is not None and hasattr(module, 'lookup'):
         # Check the form against the authentication logs before this case's one SOC run is used up.
-        found = module.lookup(record['owner'])
+        found = logged_event(module, record)
         if not found or found['source_ip'] != payload.source_ip:
             raise HTTPException(422, f"The authentication logs show {found['source_ip'] if found else 'no denied sign-in'}, "
                                      f"not {payload.source_ip}. Aegis builds the alert from the logs, not the form.")

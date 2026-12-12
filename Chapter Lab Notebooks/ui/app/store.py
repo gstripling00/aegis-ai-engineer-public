@@ -32,6 +32,10 @@ def connect():
         db.execute('ALTER TABLE intakes ADD COLUMN pending_review TEXT')
     if 'disposition' not in existing:
         db.execute('ALTER TABLE intakes ADD COLUMN disposition TEXT')
+    if 'source' not in existing:      # 'report' (an employee wrote in) or 'idp_alert' (the identity provider raised it)
+        db.execute("ALTER TABLE intakes ADD COLUMN source TEXT NOT NULL DEFAULT 'report'")
+    if 'event_id' not in existing:    # the sign-in an identity provider alert is about
+        db.execute('ALTER TABLE intakes ADD COLUMN event_id TEXT')
     db.execute('''CREATE TABLE IF NOT EXISTS events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, intake_id TEXT NOT NULL,
         type TEXT NOT NULL, payload TEXT NOT NULL,
@@ -50,19 +54,24 @@ def add_event(db, case_id, typ, payload):
                (case_id, typ, json.dumps(payload)))
 
 
-def create_case(owner, report, mode='legacy'):
+def create_case(owner, report, mode='legacy', source='report', event_id=None, case_id=None, question=None):
+    """Open an intake. A report starts with the employee's words; an identity provider alert starts with
+    no words at all, only the sign-in it's about, so its first question asks whether that sign-in was theirs."""
     if mode not in {'legacy', 'langgraph'}:
         raise ValueError('Unsupported mode')
-    case_id = 'HD-' + uuid4().hex[:8].upper()
+    if source not in {'report', 'idp_alert'}:
+        raise ValueError('Unsupported source')
+    case_id = case_id or 'HD-' + uuid4().hex[:8].upper()
     question_id = uuid4().hex
     with connect() as db:
         db.execute('''INSERT INTO intakes
-            (id,owner,report,status,question_id,question,mode)
-            VALUES (?,?,?,?,?,?,?)''',
+            (id,owner,report,status,question_id,question,mode,source,event_id)
+            VALUES (?,?,?,?,?,?,?,?,?)''',
             (case_id, owner, report,
              'GRAPH_STARTING' if mode == 'langgraph' else 'WAITING_FOR_EMPLOYEE',
-             question_id, QUESTION, mode))
-        add_event(db, case_id, 'INTAKE_CREATED', {'case_id':case_id})
+             question_id, question or QUESTION, mode, source, event_id))
+        add_event(db, case_id, 'INTAKE_CREATED', {'case_id': case_id, 'source': source,
+                                                  **({'event_id': event_id} if event_id else {})})
         if mode == 'legacy':
             add_event(db, case_id, 'QUESTION_REQUESTED', {'question_id':question_id, 'question':QUESTION})
     return case_id
@@ -189,8 +198,16 @@ def events(case_id):
 
 def list_cases(limit=100):
     with connect() as db:
-        rows = db.execute('''SELECT id, owner, report, status, version, mode
+        rows = db.execute('''SELECT id, owner, report, status, version, mode, source, event_id
             FROM intakes ORDER BY rowid DESC LIMIT ?''', (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def open_questions(owner):
+    """Cases waiting on this employee, newest first, including ones they didn't start."""
+    with connect() as db:
+        rows = db.execute('''SELECT id, source, question FROM intakes
+            WHERE owner=? AND status='WAITING_FOR_EMPLOYEE' ORDER BY rowid DESC''', (owner,)).fetchall()
     return [dict(r) for r in rows]
 
 

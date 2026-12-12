@@ -16,3 +16,10 @@ pillow>=10,<13
 mcp==2.3.0
 a2a-sdk[http-server]==1.4.0
 httpx>=0.27,<1
+# Step 8.15: the two teams' ingestion frameworks
+llama-index-core==0.14.26
+llama-index-readers-file==0.8.0
+pypdf==6.21.4
+langchain-core==1.9.4
+langchain-text-splitters==1.2.0
+docx2txt==0.9

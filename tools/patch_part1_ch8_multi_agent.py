@@ -46,6 +46,10 @@ STEP_MD = {
     "8.12": "## Step 8.12: Reject one action, approve the smaller plan, then report\n\nAn automated approver is refused. The analyst rejects the IP block, Remediation proposes a smaller plan, and the analyst approves it. The same plan run again does nothing twice, and Reporting writes the CISO's and the auditor's reports from what actually happened (Listing 8.12).",
     "8.13": "## Step 8.13: A swarm hands off\n\nIn a swarm there's no supervisor. Each agent decides who goes next with `Command(goto=...)`. Investigation hands IP addresses to a threat-intelligence agent, which hands back any new accounts it finds. Without a limit, the walk wanders past the blast radius. The hop limit and the visited list keep it finite (Listing 8.13).",
     "8.14": "## Step 8.14: A group chat reviews the plan\n\nThree reviewers take turns on one plan. Remediation states it, a critic looks for an action that's too broad, and a policy checker looks for protected entities and change freezes. A manager picks the speakers, stops after three turns, and validates the result like any other plan (Listing 8.14).",
+    "8.15a": "## Step 8.15: Each new agent's team brings its own documents\n\nRemediation and Reporting read documents that other teams own. IT operations keeps vendor runbooks as PDFs and runs LlamaIndex. Legal and compliance keeps notification rules as Word files and runs LangChain. Each team's document system supplies the metadata in a manifest. Whatever framework reads a file, Aegis's gate checks the metadata contract, screens every section for instructions, and redacts contact details before anything reaches the shared index (Listing 8.15). One vendor runbook has an instruction planted on its last page.",
+    "8.15b": "IT operations' runbooks go through a LlamaIndex `IngestionPipeline`. It reads each PDF page by page and splits the pages, and its document store skips pages it has already seen, so a second sync embeds nothing. When the vendor ships the next edition of the firewall runbook, only that runbook is indexed, and the old edition is retired (Listing 8.16).",
+    "8.15c": "Compliance's rules go through LangChain's indexing API. `AegisIndex` is LangChain's view of Aegis's index: the framework decides what to add and what to delete, and the class writes to the same table, with the same readers. A record manager remembers what it wrote, so when legal retires the customer-notice rule, `cleanup=\"full\"` deletes it on the next sync (Listing 8.17). The API hashes with SHA-1 unless you ask for something stronger, so the call sets `key_encoder=\"sha256\"`.",
+    "8.15d": "Each agent searches the same index with its own reader name. Remediation finds the vendor runbook and Investigation never does; Reporting finds the 72-hour rule and Remediation never does. The planted instruction is nowhere in the index.",
     "Check": "## Check your work\n\nThese tests run the chapter's claims against what you built.",
 }
 
@@ -69,19 +73,19 @@ print("Chapter 7 is in place.")'''
 
 
 UI_MD = """
-## Step 8.15: Open the analyst console
+## Step 8.16: Open the analyst console
 
 The console is a small web application, like Chapter 7's, and it runs as two programs. **The API** (`aegis8_api.py`, FastAPI) loads Aegis as it stands at the end of this chapter and runs the team graph for ALT-1801. **The console** (`aegis8_ui.py`, Streamlit) holds no rules. It shows what the API sends and sends back what the analyst clicks. Both run here in Colab, and you open the console in its own browser tab.
 """
 UI_CODE = r"""
-# --- Step 8.15a: get the console files and start both programs ---
+# --- Step 8.16a: get the console files and start both programs ---
 import json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 REPO_URL = os.environ.get("AEGIS_REPO_URL", "https://raw.githubusercontent.com/gstripling00/aegis-ai-engineer-public/main")
 CONSOLE_FILES = ["aegis8_api.py", "aegis8_ui.py", "aegis8_runtime.py", "aegis8_runtime.sha256"]
 subprocess.run([sys.executable, "-m", "pip", "-q", "install", "--root-user-action=ignore",
-                "fastapi", "uvicorn", "streamlit", "requests"], check=True)
+                "fastapi", "uvicorn", "streamlit", "requests", *TEAM_PACKAGES], check=True)   # TEAM_PACKAGES: Step 8.15
 
 CONSOLE_DIR = Path("aegis_console").resolve()
 for proc in globals().get("CONSOLE_SERVERS", []):   # rerun-safe: stop the copies this cell started before
@@ -141,7 +145,7 @@ for _ in range(30):
 print("The API and the console are running. Run the next cell to open the console.")
 """
 OPEN_CODE = r"""
-# --- Step 8.15b: open the console in its own browser tab ---
+# --- Step 8.16b: open the console in its own browser tab ---
 from IPython.display import HTML, display
 
 display(HTML(f'<a href="{CONSOLE_URL}" target="_blank" rel="noopener" '
@@ -156,6 +160,7 @@ TRY_MD = """
 3. Switch back to the analyst. Clear the box beside **Block IP** and send the rejection. Remediation proposes plan v2 without the block, and the map loops back through *Remediation* to *Analyst approval*.
 4. Approve plan v2. **What ran** shows the sessions revoked through the MCP server and the reset completed by the identity team's agent over A2A. **Systems after containment** shows userid123's sessions ended and the firewall block list still empty.
 5. Open **Team review** and **Swarm**. Run the review on the current plan, then slide the hop limit and watch where the swarm stops.
+6. Open **Team documents**. The vendor runbook with the planted instruction is held by the gate, and nothing from it is in the index. Choose **Sync IT operations again** and **Sync compliance again**: each framework reports that nothing changed, so nothing is embedded twice. Then search as **remediation** and as **investigation** with the same question. Only Remediation gets the vendor runbook, because the index's reader filter decides, not the console.
 """
 
 src = SRC.read_text(encoding="utf-8")
@@ -163,7 +168,7 @@ blocks = ["# --- " + b for b in src.split("# --- ")[1:]]
 cells = [md(INTRO), code(INSTALL), code(CHECKPOINT)]
 for block in blocks:
     head = block.splitlines()[0]
-    key = "Check" if "Check your work" in head else re.match(r"# --- Step (\d+\.\d+)", head).group(1)
+    key = "Check" if "Check your work" in head else re.match(r"# --- Step (\d+\.\d+[a-z]?)", head).group(1)
     cells += [md(STEP_MD[key]), code(block.rstrip())]
 cells += [md(UI_MD), code(UI_CODE), code(OPEN_CODE), md(TRY_MD)]
 

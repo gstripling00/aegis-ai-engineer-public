@@ -1,0 +1,4 @@
+file,doc_id,version,status,title,doc_type,readers,owner,effective,classification
+RB-IDP-SESSIONS@v1.pdf,RB-IDP-SESSIONS,v1,APPROVED,Revoke sessions in the identity provider,runbook,remediation;analyst,it-operations,2026-08-01,internal
+RB-FW-BLOCK@v1.pdf,RB-FW-BLOCK,v1,APPROVED,Block a source IP at the edge firewall,runbook,remediation;analyst,it-operations,2026-08-01,internal
+RB-EDR-ISOLATE@v1.pdf,RB-EDR-ISOLATE,v1,APPROVED,Isolate a device with the endpoint agent,runbook,remediation;analyst,it-operations,2026-08-01,internal

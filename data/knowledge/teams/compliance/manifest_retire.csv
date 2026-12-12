@@ -1,0 +1,4 @@
+file,doc_id,version,status,title,doc_type,readers,owner,effective,classification
+RPT-REGULATOR-NOTICE@v1.docx,RPT-REGULATOR-NOTICE,v1,APPROVED,Regulator notification,policy,reporting;analyst,legal-compliance,2026-08-01,internal
+RPT-CUSTOMER-NOTICE@v1.docx,RPT-CUSTOMER-NOTICE,v1,RETIRED,Customer notification,policy,reporting;analyst,legal-compliance,2026-08-01,internal
+RPT-EXEC-SUMMARY@v1.docx,RPT-EXEC-SUMMARY,v1,APPROVED,Executive incident summary,policy,reporting;analyst,legal-compliance,2026-08-01,internal

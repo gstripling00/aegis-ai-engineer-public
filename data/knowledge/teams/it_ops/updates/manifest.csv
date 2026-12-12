@@ -1,0 +1,2 @@
+file,doc_id,version,status,title,doc_type,readers,owner,effective,classification
+RB-FW-BLOCK@v2.pdf,RB-FW-BLOCK,v2,APPROVED,Block a source IP at the edge firewall,runbook,remediation;analyst,it-operations,2026-08-01,internal

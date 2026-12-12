@@ -222,7 +222,7 @@ if case.get("reports"):
             col.markdown(f"- {claim}")
 
 if not PRINT:
-    tabs = st.tabs(["Team review (group chat)", "Swarm", "Systems after containment", "Event log"])
+    tabs = st.tabs(["Team review (group chat)", "Swarm", "Systems after containment", "Team documents", "Event log"])
     with tabs[0]:
         st.caption("Three reviewers take turns on the current plan. A manager stops after three turns and "
                    "validates the result like any other plan. The review advises; it doesn't approve.")
@@ -256,6 +256,44 @@ if not PRINT:
             st.dataframe([{k: v for k, v in r.items() if k != "key"} for r in sysinfo["executions"]],
                          hide_index=True, width="stretch")
     with tabs[3]:
+        st.caption("Remediation and Reporting read documents other teams own. Each team runs its own ingestion "
+                   "framework, and every document passes Aegis's gate before it reaches the shared index.")
+        docs, err = call("GET", "/knowledge/teams", headers)
+        if err:
+            st.error(err)
+        else:
+            st.dataframe([{"team": k, "owner": t["owner"], "arrives as": t["arrives_as"], "framework": t["framework"],
+                           "read by": t["reader"]} for k, t in docs["teams"].items()], hide_index=True, width="stretch")
+            for item in docs["quarantined"]:
+                st.warning(f"**Held by the gate:** {item['document']}. {item['reason']}. Nothing from it is in the index.")
+            st.markdown("**Syncs so far**")
+            st.dataframe([{"team": r["team"], "indexed": ", ".join(r["indexed"]) or "-",
+                           "unchanged": ", ".join(r["unchanged"]) or "-", "retired": ", ".join(r["retired"]) or "-",
+                           "framework says": ", ".join(f"{k}={v}" for k, v in r["framework"].items())}
+                          for r in docs["runs"]], hide_index=True, width="stretch")
+            a, b = st.columns(2)
+            for col, team, label in ((a, "it_ops", "Sync IT operations again"), (b, "compliance", "Sync compliance again")):
+                if col.button(label, width="stretch"):
+                    _, err = call("POST", f"/knowledge/sync/{team}", headers)
+                    if err:
+                        st.error(err)
+                    else:
+                        st.rerun()
+            st.markdown("**In the index now**")
+            st.dataframe(docs["index"], hide_index=True, width="stretch")
+            st.markdown("**Search as an agent**")
+            c1, c2 = st.columns([1, 3])
+            as_reader = c1.selectbox("Reader", ["remediation", "reporting", "investigation"])
+            question = c2.text_input("Question", value="How do I end every session for a compromised account?")
+            if st.button("Search the index"):
+                found, err = call("POST", "/knowledge/search", headers, json={"reader": as_reader, "question": question})
+                if err:
+                    st.error(err)
+                elif not found["records"]:
+                    st.info(f"Nothing that {as_reader} may read answers this.")
+                else:
+                    st.dataframe(found["records"], hide_index=True, width="stretch")
+    with tabs[4]:
         for e in reversed(case["log"]):
             st.text(f"{time.strftime('%H:%M:%S', time.localtime(e['at']))}  {e['type']:14} "
                     + json.dumps(e["data"]))

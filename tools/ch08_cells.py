@@ -61,7 +61,9 @@ for node, hops in radius.items():
 wide = blast_radius(graph_store, "user:userid123", shared=set())
 print("walking through the VPN address too:", len(wide), "nodes")
 
-# --- Step 8.2: check every account at once (Listing 8.3) ---
+# --- Step 8.2: design the working state, then check every account at once (Listing 8.3) ---
+from langgraph.errors import InvalidUpdateError
+
 class Finding(Contract):
     entity: str
     status: Literal["confirmed", "suspected", "clear"]
@@ -72,8 +74,33 @@ class Finding(Contract):
 
 SEVERITY = {"clear": 0, "suspected": 1, "confirmed": 2}
 
-def most_severe(current: int, update: int) -> int:     # a reducer: one alarming result can't be outvoted
+# One reducer per field: how parallel updates to that field combine (Table 8.7)
+def most_severe(current: int, update: int) -> int:     # risk level: one alarming result can't be outvoted
     return max(current, update)
+
+def merge_by_task(current: dict, update: dict) -> dict:  # findings and task status: each task writes its own key
+    return {**current, **update}
+
+def last_write_wins(current, update):                  # what a plain overwrite does, for the demo below
+    return update
+
+# The lost update: three Investigation tasks finish in the same step and each writes "findings"
+def parallel_write(reducer=None):
+    class S(TypedDict):
+        findings: Annotated[dict, reducer] if reducer else dict
+    g = StateGraph(S)
+    g.add_node("check", lambda task: {"findings": {task["task_id"]: task["entity"]}})
+    g.add_conditional_edges(START, lambda s: [Send("check", {"task_id": f"INV-{i:03}", "entity": e}) for i, e in
+                            enumerate(["user:userid118", "user:userid131", "user:userid117"], 1)], ["check"])
+    g.add_edge("check", END)
+    try:
+        return f"{len(g.compile().invoke({'findings': {}})['findings'])} of 3 findings kept"
+    except InvalidUpdateError:
+        return "refused: InvalidUpdateError (three writes, no rule for combining them)"
+
+print("no reducer:      ", parallel_write())
+print("last write wins: ", parallel_write(last_write_wins))
+print("merge by task ID:", parallel_write(merge_by_task))
 
 class Blackboard:
     """Workers claim an entity before checking it; a second claim is refused."""
@@ -131,43 +158,86 @@ class ScatterState(TypedDict):
     incident_id: str
     snapshot: int
     entities: list[str]
-    findings: Annotated[list, operator.add]       # reducer: every worker's findings are kept
-    severity: Annotated[int, most_severe]         # reducer: the most alarming result wins
+    tasks: Annotated[dict, merge_by_task]         # INV-001 -> {entity, status, attempts, finding or error}
+    severity: Annotated[int, most_severe]         # the most alarming result wins
+    fan_in: dict                                  # written once, by the join
 
 class WorkerInput(TypedDict):
     incident_id: str
     snapshot: int
+    task_id: str
     entity: str
 
+FLAKY: dict[str, int] = {}                        # lab only: entity -> how many attempts time out
+
 def fan_out(state: ScatterState):
-    return [Send("check", {"incident_id": state["incident_id"], "snapshot": state["snapshot"], "entity": e})
-            for e in state["entities"]]
+    return [Send("check", {"incident_id": state["incident_id"], "snapshot": state["snapshot"],
+                           "task_id": f"INV-{i:03}", "entity": e}) for i, e in enumerate(state["entities"], 1)]
 
 def check_node(task: WorkerInput) -> dict:
-    worker = f"worker-{task['entity']}"
-    if not board.claim(task["incident_id"], task["entity"], worker):
-        return {"findings": [], "severity": 0}                    # someone else has it
-    f = check_entity(task["incident_id"], task["entity"], task["snapshot"], worker)
-    return {"findings": [f.model_dump()], "severity": SEVERITY[f.status]}
+    tid, entity, worker = task["task_id"], task["entity"], f"worker-{task['task_id']}"
+    if not board.claim(task["incident_id"], entity, worker):
+        return {"tasks": {tid: {"entity": entity, "status": "SKIPPED", "reason": "claimed by another worker"}}}
+    error = ""
+    for attempt in (1, 2):                                       # one retry for a transient failure
+        try:
+            if FLAKY.get(entity, 0) >= attempt:
+                raise TimeoutError(f"{entity.split(':')[0]} lookup timed out")
+            f = check_entity(task["incident_id"], entity, task["snapshot"], worker)
+            return {"tasks": {tid: {"entity": entity, "status": "COMPLETED", "attempts": attempt,
+                                    "finding": f.model_dump()}}, "severity": SEVERITY[f.status]}
+        except TimeoutError as err:
+            error = str(err)
+    return {"tasks": {tid: {"entity": entity, "status": "FAILED", "attempts": 2, "error": error}},
+            "severity": SEVERITY["suspected"]}                   # an unchecked entity can't count as clear
+
+def join_node(state: ScatterState) -> dict:
+    """Fan-in: runs once, after every task has reported, and validates each result before it counts."""
+    failed = []
+    for tid, t in sorted(state["tasks"].items()):
+        if t["status"] == "COMPLETED":
+            try:
+                Finding.model_validate(t["finding"])
+            except ValidationError:
+                failed.append(tid)
+        elif t["status"] == "FAILED":
+            failed.append(tid)
+    return {"fan_in": {"status": "PARTIAL" if failed else "COMPLETE",
+                       "tasks": len(state["tasks"]), "failed": failed}}
 
 scatter = StateGraph(ScatterState)
 scatter.add_node("check", check_node)
+scatter.add_node("join", join_node)
 scatter.add_conditional_edges(START, fan_out, ["check"])
-scatter.add_edge("check", END)
+scatter.add_edge("check", "join")                 # the join waits for every check in the step
+scatter.add_edge("join", END)
 scatter_graph = scatter.compile()
 
-def check_radius(incident_id, radius, snapshot=NOW):
+def investigate_radius(incident_id, radius, snapshot=NOW) -> dict:
     entities = [n for n in radius if n not in SHARED_INFRASTRUCTURE]
-    out = scatter_graph.invoke({"incident_id": incident_id, "snapshot": snapshot, "entities": entities,
-                                "findings": [], "severity": 0})
-    order = {n: i for i, n in enumerate(entities)}
-    return sorted(out["findings"], key=lambda f: order[f["entity"]]), out["severity"]
+    return scatter_graph.invoke({"incident_id": incident_id, "snapshot": snapshot, "entities": entities,
+                                 "tasks": {}, "severity": 0, "fan_in": {}})
 
-findings, severity = check_radius("ALT-1801-preview", radius)
-for f in findings:
-    print(f"  {f['status']:9} {f['entity']:22} {f['reason']}")
-print("severity (max reducer):", severity, "| workers:", len(findings))
+def check_radius(incident_id, radius, snapshot=NOW):
+    out = investigate_radius(incident_id, radius, snapshot)
+    found = [t["finding"] for _, t in sorted(out["tasks"].items()) if t["status"] == "COMPLETED"]
+    return found, out["severity"]
+
+out = investigate_radius("ALT-1801-preview", radius)
+for tid, t in sorted(out["tasks"].items()):
+    f = t["finding"]
+    print(f"  {tid} {t['status']:9} {f['status']:9} {f['entity']:22} {f['reason']}")
+findings = [t["finding"] for _, t in sorted(out["tasks"].items())]
+print("severity (max reducer):", out["severity"], "| fan-in:", out["fan_in"])
 print("a second claim on user:userid123:", board.claim("ALT-1801-preview", "user:userid123", "late-worker"))
+
+FLAKY = {"device:unknown-77": 1, "user:userid131": 2}         # one transient timeout, one that persists
+partial = investigate_radius("ALT-1801-partial", radius)
+for tid in ("INV-003", "INV-009"):
+    t = partial["tasks"][tid]
+    print(f"  {tid} {t['entity']:20} {t['status']:9} attempts {t['attempts']}", t.get("error", ""))
+print("fan-in:", partial["fan_in"], "| severity:", partial["severity"])
+FLAKY = {}
 
 # --- Step 8.3: the containment contract (Listing 8.4) ---
 class ContainmentAction(Contract):
@@ -703,20 +773,60 @@ print("LeakyReporting", [(e["type"], e.get("reason", "")) for e in events])
 graph_store.execute("DELETE FROM firewall_blocks"); graph_store.execute("DELETE FROM executions"); graph_store.commit()
 
 # --- Step 8.11: the team of four, with a person in the loop (Listing 8.11) ---
+def preserve(current, update):                    # the original alert: the first value is kept
+    return current or update
+
+def append_dedupe(current: list, update: list) -> list:   # evidence: added once, never removed
+    return current + [e for e in update if e not in current]
+
+def merge_by_entity(current: list, update: list) -> list:  # findings: a newer check replaces its entity's row
+    rows = {f["entity"]: f for f in current} | {f["entity"]: f for f in update}
+    return list(rows.values())
+
 class TeamState(TypedDict):
+    # incident state: what the team knows about ALT-1801
     incident_id: str
     trace_id: str
-    alert: dict
-    triage: dict | None
+    alert: Annotated[dict, preserve]
+    triage: dict | None                           # each agent's decision
     investigation: dict | None
     radius: dict
-    findings: list
-    plan: dict | None
+    evidence: Annotated[list, append_dedupe]
+    findings: Annotated[list, merge_by_entity]
+    fan_in: dict
+    plan: dict | None                             # the current plan...
+    plan_versions: Annotated[list, operator.add]  # ...and every version before it
     rejected_actions: list
     approval: dict | None
     executions: list
     reports: list
+    # workflow state: where the work stands; only the harness writes it
+    tasks: Annotated[dict, merge_by_task]         # task_id -> {agent, status, result}
+    workflow_status: str
     events: Annotated[list, operator.add]
+
+# Each agent sees a view of the state and may propose changes to some fields (Table 8.5)
+READS = {"triage":        {"incident_id", "alert"},
+         "investigation": {"incident_id", "alert", "triage", "evidence"},
+         "scope":         {"incident_id", "alert"},
+         "remediation":   {"incident_id", "findings", "rejected_actions", "plan_versions"},
+         "approval":      {"incident_id", "plan", "rejected_actions"},
+         "execute":       {"trace_id", "plan", "findings", "approval"},
+         "reporting":     {"incident_id", "trace_id", "findings", "rejected_actions"}}
+WRITES = {"triage":        {"triage"},
+          "investigation": {"investigation"},
+          "scope":         {"radius", "findings", "evidence", "fan_in"},
+          "remediation":   {"plan", "approval"},       # a new plan cancels any earlier approval
+          "approval":      {"approval", "rejected_actions"},
+          "execute":       {"executions"},
+          "reporting":     {"reports"}}
+HARNESS_ONLY = {"tasks", "workflow_status", "plan_versions"}
+
+def check_proposal(agent: str, proposal: dict) -> tuple[dict, list]:
+    """Keep the fields this agent may write; refuse the rest."""
+    allowed = WRITES[agent] | {"events"}
+    return ({k: v for k, v in proposal.items() if k in allowed},
+            sorted(k for k in proposal if k not in allowed))
 
 REMEDIATION_MODEL = ScriptedRemediation()
 
@@ -737,8 +847,11 @@ def investigation_step(state: TeamState) -> dict:
 
 def scope_step(state: TeamState) -> dict:
     radius = blast_radius(graph_store, "user:" + state["alert"]["user_id"])
-    found, _ = check_radius(state["incident_id"], radius)
-    return {"radius": radius, "findings": found, "events": [{"agent": "investigation", "scoped": len(found)}]}
+    out = investigate_radius(state["incident_id"], radius)
+    found = [t["finding"] for _, t in sorted(out["tasks"].items()) if t["status"] == "COMPLETED"]
+    return {"radius": radius, "findings": found, "fan_in": out["fan_in"],
+            "evidence": [e for f in found for e in f["evidence_ids"]],
+            "events": [{"agent": "investigation", "scoped": len(found), "fan_in": out["fan_in"]["status"]}]}
 
 def remediation_step(state: TeamState) -> dict:
     events = []
@@ -773,11 +886,15 @@ def reporting_step(state: TeamState) -> dict:
                        else {"audience": audience, "held": "an analyst writes this one"})
     return {"reports": reports, "events": [{"agent": "reporting", "accepted": sum("claims" in r for r in reports)}]}
 
+# The supervisor: routing reads each agent's decision and picks the next task
 def after_triage(state):
     return "investigation" if state["triage"]["status"] in ("ESCALATE", "NEEDS_INVESTIGATION") else END
 
 def after_investigation(state):
     return "scope" if (state["investigation"] or {}).get("status") == "ESCALATE" else END
+
+def after_scope(state):
+    return "remediation" if state["fan_in"].get("status") == "COMPLETE" else END   # an unchecked entity: a person decides
 
 def after_remediation(state):
     return "approval" if state["plan"] else END            # no valid plan: a person contains it
@@ -787,15 +904,51 @@ def after_approval(state):
         return "approval"                                  # only an analyst may answer; ask again
     return "remediation" if state["approval"]["rejected"] else "execute"   # smaller plan, asked again
 
+TEAM_ROUTES = {"triage": after_triage, "investigation": after_investigation, "scope": after_scope,
+          "remediation": after_remediation, "approval": after_approval,
+          "execute": lambda s: "reporting", "reporting": lambda s: END}
+
+def workflow_status_for(agent, nxt, state):
+    if nxt == "approval":
+        return "WAITING_FOR_APPROVAL"
+    if nxt != END:
+        return "IN_PROGRESS"
+    return "COMPLETED" if agent == "reporting" else "HANDED_TO_ANALYST" if agent in ("scope", "remediation") \
+        else "CLOSED"
+
+def harnessed(agent: str, step):
+    """The harness around every agent: build its view, check its proposal, keep the workflow state."""
+    def node(state: TeamState) -> dict:
+        view = {k: state[k] for k in READS[agent]}
+        accepted, refused = check_proposal(agent, step(view))
+        update = {**accepted, "events": list(accepted.get("events", []))}
+        if refused:
+            update["events"].append({"agent": "harness", "refused": refused, "from": agent})
+        tasks = state["tasks"]
+        tid = next((t for t, r in tasks.items() if r["agent"] == agent and r["status"] == "READY"),
+                   f"{agent}-{1 + sum(r['agent'] == agent for r in tasks.values())}")
+        result = {k: v for k, v in (update["events"] or [{}])[-1].items() if k != "agent"}
+        update["tasks"] = {tid: {"agent": agent, "status": "COMPLETED", "result": result}}
+        if "plan" in accepted and accepted["plan"]:
+            update["plan_versions"] = [{"version": len(state["plan_versions"]) + 1,
+                                        "actions": [(a["action"], a["target"]) for a in accepted["plan"]["actions"]]}]
+        nxt = TEAM_ROUTES[agent]({**state, **accepted})
+        if nxt != END:
+            n = 1 + sum(r["agent"] == nxt for r in {**tasks, **update["tasks"]}.values())
+            update["tasks"][f"{nxt}-{n}"] = {"agent": nxt, "status": "READY", "result": {}}
+        update["workflow_status"] = workflow_status_for(agent, nxt, state)
+        return update
+    return node
+
 team = StateGraph(TeamState)
 for name, fn in [("triage", triage_step), ("investigation", investigation_step), ("scope", scope_step),
                  ("remediation", remediation_step), ("approval", approval_step), ("execute", execute_step),
                  ("reporting", reporting_step)]:
-    team.add_node(name, fn)
+    team.add_node(name, harnessed(name, fn))
 team.add_edge(START, "triage")
 team.add_conditional_edges("triage", after_triage, ["investigation", END])
 team.add_conditional_edges("investigation", after_investigation, ["scope", END])
-team.add_edge("scope", "remediation")
+team.add_conditional_edges("scope", after_scope, ["remediation", END])
 team.add_conditional_edges("remediation", after_remediation, ["approval", END])
 team.add_conditional_edges("approval", after_approval, ["approval", "remediation", "execute"])
 team.add_edge("execute", "reporting")
@@ -805,18 +958,24 @@ team_graph = team.compile(checkpointer=SqliteSaver(graph_db))
 def new_team_run(alert: Alert) -> dict:
     return {"incident_id": alert.alert_id, "alert": alert.model_dump(),
             "trace_id": "trace-" + hashlib.sha256(alert.alert_id.encode()).hexdigest()[:12],
-            "triage": None, "investigation": None, "radius": {}, "findings": [], "plan": None,
-            "rejected_actions": [], "approval": None, "executions": [], "reports": [], "events": []}
+            "triage": None, "investigation": None, "radius": {}, "evidence": [], "findings": [], "fan_in": {},
+            "plan": None, "plan_versions": [], "rejected_actions": [], "approval": None, "executions": [],
+            "reports": [], "tasks": {"triage-1": {"agent": "triage", "status": "READY", "result": {}}},
+            "workflow_status": "IN_PROGRESS", "events": []}
 
 alt_1801 = Alert(alert_id="ALT-1801", user_id="userid123", source_ip="198.51.100.4",
                  failed_attempts=12, successful_attempts=1, device_known=False)
 team_config = {"configurable": {"thread_id": "team-ALT-1801"}}
 first = team_graph.invoke(new_team_run(alt_1801), team_config)
-print("paused at:", team_graph.get_state(team_config).next)
-for e in team_graph.get_state(team_config).values["events"]:
-    print(" ", e)
+v = team_graph.get_state(team_config).values
+print("paused at:", team_graph.get_state(team_config).next, "| workflow:", v["workflow_status"])
+print("triage decision:", v["triage"]["status"], "| evidence ids:", len(v["evidence"]))
+for tid, t in v["tasks"].items():
+    print(f"  {tid:16} {t['status']:10} {t['result']}")
 for a in first["__interrupt__"][0].value["plan"]["actions"]:
     print(f"  proposed: {a['action']:23} {a['target']}")
+print("remediation tries to close the incident:",
+      check_proposal("remediation", {"plan": v["plan"], "workflow_status": "COMPLETED", "findings": []})[1])
 
 # --- Step 8.12: reject one action, approve the smaller plan, then report (Listing 8.12) ---
 def answer(reply):
@@ -832,6 +991,8 @@ for a in out["__interrupt__"][0].value["plan"]["actions"]:
     print(f"  proposed: {a['action']:23} {a['target']}")
 out, snap = answer({"from": "analyst:analyst07"})
 print("done:", snap.next == ())
+print("workflow:", snap.values["workflow_status"], "| plan versions:",
+      [len(p["actions"]) for p in snap.values["plan_versions"]], "| tasks:", len(snap.values["tasks"]))
 show_executions(out["executions"])
 print("sessions left for userid123:",
       graph_store.execute("SELECT COUNT(*) FROM idp_sessions WHERE user_id='userid123' AND active=1").fetchone()[0])
@@ -1256,6 +1417,15 @@ def test_four_agents_and_a_checked_report():
     ciso = next(r for r in v["reports"] if r["audience"] == "ciso")
     assert not IDENTIFIERS.findall(" ".join(ciso["claims"]))
 
+def test_working_state():
+    assert parallel_write().startswith("refused") and parallel_write(merge_by_task).startswith("3 of 3")
+    assert partial["fan_in"] == {"status": "PARTIAL", "tasks": 9, "failed": ["INV-009"]}
+    assert partial["tasks"]["INV-003"]["attempts"] == 2 and partial["tasks"]["INV-003"]["status"] == "COMPLETED"
+    v = team_graph.get_state(team_config).values
+    assert v["workflow_status"] == "COMPLETED" and all(t["status"] == "COMPLETED" for t in v["tasks"].values())
+    assert [len(p["actions"]) for p in v["plan_versions"]] == [3, 2] and v["alert"]["user_id"] == "userid123"
+    assert check_proposal("remediation", {"workflow_status": "COMPLETED"})[1] == ["workflow_status"]
+
 def test_swarm_stops():
     globals()["MAX_HOPS"] = 3
     out = swarm_graph.invoke({"queue": ["user:userid123"], "visited": [], "hops": 0, "notes": [], "stopped": ""})
@@ -1266,6 +1436,6 @@ def test_group_review_is_validated():
 
 for test in [test_blast_radius_skips_shared_infrastructure, test_findings, test_containment_refuses, test_mcp_roles,
              test_a2a_partner_policy, test_team_ran_smaller_plan_once, test_four_agents_and_a_checked_report,
-             test_swarm_stops, test_group_review_is_validated]:
+             test_working_state, test_swarm_stops, test_group_review_is_validated]:
     test()
     print("PASS", test.__name__)

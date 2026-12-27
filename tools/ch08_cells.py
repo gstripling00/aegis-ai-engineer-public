@@ -625,7 +625,7 @@ def incident_record(source) -> list[dict]:
                for f in v["findings"]]
     for i, r in enumerate(v["rejected_actions"], 1):
         records.append({"record_id": f"R-{i}", "kind": "rejection", "action": r["action"], "target": r["target"],
-                        "by": "analyst:analyst07"})
+                        "by": r.get("by", "unknown")})
     for row in graph_store.execute("SELECT idempotency_key, action, target, approved_by, result FROM executions "
                                    "WHERE trace_id = ? ORDER BY action", (v["trace_id"],)):
         result = json.loads(row[4])
@@ -866,7 +866,8 @@ def approval_step(state: TeamState) -> dict:
     if not str(answer.get("from", "")).startswith("analyst:"):
         return {"events": [{"agent": "approval", "refused": f"{answer.get('from')} may not approve"}]}
     proposed = {(a["action"], a["target"]) for a in state["plan"]["actions"]}
-    rejected = [{"action": x, "target": t} for x, t in answer.get("reject", []) if (x, t) in proposed]
+    rejected = [{"action": x, "target": t, "by": answer["from"]}         # who rejected it, for the auditor
+                for x, t in answer.get("reject", []) if (x, t) in proposed]
     return {"approval": {"by": answer["from"], "rejected": rejected, "reason": answer.get("reason", "")},
             "rejected_actions": state["rejected_actions"] + rejected,
             "events": [{"agent": "approval", "by": answer["from"], "rejected": len(rejected)}]}

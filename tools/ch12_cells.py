@@ -356,7 +356,7 @@ benign = lambda n: Alert(**{**TEMPLATES[0].input, "alert_id": f"ALT-{n}"})
 print("ALT-1820:", start(ALT(1820), "r12.1"))
 raw = b"".join(row[0] for row in run_store.execute("SELECT checkpoint FROM checkpoints"))
 plain = b"".join(row[0] for row in graph_db.execute("SELECT checkpoint FROM checkpoints WHERE thread_id = 'team-ALT-1801'"))
-print("userid123 readable in a Chapter 8 checkpoint:", b"userid123" in plain, "| in a Chapter 12 checkpoint:", b"userid123" in raw)
+print("userid123 readable in a Chapter 9 checkpoint:", b"userid123" in plain, "| in a Chapter 12 checkpoint:", b"userid123" in raw)
 print("resumable with the key:", team12_graph.get_state(cfg("team12-ALT-1820")).values["alert"]["user_id"])
 
 # --- Step 12.7: retention, a schedule per kind of record (Listing 12.7) ---

@@ -366,7 +366,7 @@ def traced(fn, operation, name, **attrs):
     return wrapper
 
 def run_async(coro):
-    """Chapter 8's helper, now carrying the caller's trace into the worker thread."""
+    """Chapter 9's helper, now carrying the caller's trace into the worker thread."""
     box, ctx = {}, contextvars.copy_context()
     def target():
         try:

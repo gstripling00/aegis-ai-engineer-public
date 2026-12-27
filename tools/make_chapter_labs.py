@@ -62,7 +62,7 @@ CHAPTERS = {  # number: (title, file slug)
     6: ("Agentic RAG with LangGraph", "agentic_rag_langgraph"),
     7: ("Engineering Agent Planning and Conversations", "planning_and_conversations"),
     8: ("Engineering Multi-Agent Systems", "multi_agent_systems"),
-    9: ("Routing and Coordination", "routing_and_coordination"),
+    9: ("Coordinating the Agent Team: Routing, Approval, and Handoffs", "coordinating_the_agent_team"),
     10: ("Security Governance and Enterprise Integration", "security_governance"),
     11: ("Evaluation and Observability", "evaluation_and_observability"),
     12: ("Deployment and Operations", "deployment_and_operations"),
@@ -71,19 +71,19 @@ CHAPTERS = {  # number: (title, file slug)
 FRESH_DB_FROM = 6  # from Chapter 6 on, each lab rebuilds the incident store in its own file
 
 
-UI_STEPS = ("# --- Step 7.10", "# --- Step 8.16", "# --- Step 9.10", "# --- Step 10.13", "# --- Step 11.14", "# --- Step 12.13", "# --- Step 13.16")  # cells that start a web service; never part of a start file or runtime
+UI_STEPS = ("# --- Step 7.10", "# --- Step 9.17", "# --- Step 10.13", "# --- Step 11.14", "# --- Step 12.13", "# --- Step 13.16")  # cells that start a web service; never part of a start file or runtime
 
 
 def is_ui(cell) -> bool:
     return cell.cell_type == "code" and cell.source.startswith(UI_STEPS)
 
 
-# Steps that belong to their own chapter's lab and console only. Later chapters' start files and consoles
-# leave them out, so they don't need the step's packages (Step 8.15: LlamaIndex and LangChain).
-# Step 8.15a (the gate) carries forward; 8.15b-d run the two frameworks and stay in Chapter 8. In their place,
+# Steps that belong to their own chapter's lab only. Later chapters' start files and consoles leave them
+# out, so they don't need the step's packages (Step 8.3: LlamaIndex and LangChain).
+# Step 8.3a (the gate) carries forward; 8.3b-d run the two frameworks and stay in Chapter 8. In their place,
 # later chapters load what those steps left in the index (CARRY_FORWARD), so they need neither framework.
-LAB_ONLY_STEPS = {8: ("# --- Step 8.15b", "# --- Step 8.15c", "# --- Step 8.15d")}
-CARRY_FORWARD = {8: '''# --- Step 8.15, carried forward: the teams' documents as Chapter 8 left them ---
+LAB_ONLY_STEPS = {8: ("# --- Step 8.3b", "# --- Step 8.3c", "# --- Step 8.3d")}
+CARRY_FORWARD = {8: '''# --- Step 8.3, carried forward: the teams' documents as Chapter 8 left them ---
 # Chapter 8's lab synced them with LlamaIndex and LangChain. Later labs load the result instead, so they need
 # neither framework. Each row keeps its readers and status, and is embedded again with this lab's model.
 team_rows = [json.loads(line) for line in fetch_bytes("knowledge/teams/ch08_index.jsonl").decode("utf-8").splitlines()
@@ -238,7 +238,7 @@ for n, (title, slug) in CHAPTERS.items():
 
 # The Chapter 7 UI service loads Aegis as it stands at the END of Chapter 7: every code cell of
 # Chapters 1 to 7, except install cells and the UI step itself (it starts the service).
-last = 7                             # the Chapter 7 UI stays a Chapter 7 app; Chapter 8 has its own
+last = 7                             # the Chapter 7 UI stays a Chapter 7 app; Chapter 9 has its own
 runtime_cells = [c for m in order if m <= last for c in sections[m]
                  if c.cell_type == "code" and not is_setup(c) and not is_ui(c)]
 runtime = (f'"""Aegis as it stands at the end of Chapter {last}, for the Chapter {last} UI service (aegis_api.py).\n\n'
@@ -252,7 +252,7 @@ runtime = (f'"""Aegis as it stands at the end of Chapter {last}, for the Chapter
 written += [OUT / "ui" / "aegis_runtime.py", OUT / "ui" / "aegis_runtime.sha256"]
 
 # Each later console loads Aegis as it stands at the end of its chapter, the same way.
-for n in (8, 9, 10, 11, 12):
+for n in (9, 10, 11, 12):            # Chapter 8 has no console; Chapter 9's covers the team
     if n not in CHAPTERS:
         continue
     runtime_n = (f'"""Aegis as it stands at the end of Chapter {n}, for the Chapter {n} console (aegis{n}_api.py).\n\n'

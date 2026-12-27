@@ -88,7 +88,7 @@ def through_tap(fn):
     return TAPPED[:]
 
 def verify_approval(answer: dict, plan: dict) -> dict:
-    """Chapter 8's approval check, as the approval node makes it today."""
+    """Chapter 9's approval check, as the approval node makes it today."""
     if not str(answer.get("from", "")).startswith("analyst:"):
         raise PermissionError(f"{answer.get('from')} may not approve")
     return {"subject": answer["from"].split(":", 1)[1], "role": "analyst"}
@@ -570,7 +570,7 @@ def acting_as(subject: str, step):
         return step(state)
     return node
 
-team = StateGraph(TeamState)                     # Chapter 8's graph, rebuilt with the checked nodes
+team = StateGraph(TeamState)                     # Chapter 9's graph, rebuilt with the checked nodes
 for name, fn in [("triage", triage_step), ("investigation", investigation_step), ("scope", scope_step),
                  ("remediation", acting_as("aegis-remediation", remediation_step)), ("approval", approval_step),
                  ("execute", acting_as("aegis-executor", execute_step)),
@@ -723,7 +723,7 @@ def policy_refusals(plan: dict, approval: dict) -> list[str]:
 execute_plan_ch8 = globals().get("execute_plan_ch8", execute_plan)
 
 def execute_plan(plan: dict, findings: list, approval: dict, trace_id: str) -> list[dict]:
-    """Two independent checks before anything runs: the security team's policy, then Chapter 8's."""
+    """Two independent checks before anything runs: the security team's policy, then Chapter 9's."""
     refusals = policy_refusals(plan, approval)
     for reason in refusals:
         security_event(Block(layer="policy", rule_id="OPA-CONTAINMENT", reason=reason, evidence=plan["incident_id"]))
@@ -775,7 +775,7 @@ CALLS = defaultdict(list)
 mcp_call_tool_ch8 = globals().get("mcp_call_tool_ch8", mcp_call_tool)
 
 async def mcp_call_tool(ctx, params):
-    """Identity, then rate, then arguments, then Chapter 8's role check and the action itself."""
+    """Identity, then rate, then arguments, then Chapter 9's role check and the action itself."""
     meta = ctx.meta.model_dump() if hasattr(ctx.meta, "model_dump") else (ctx.meta or {})
     try:
         subject = tokens.verify(meta.get("authorization", ""), "aegis-containment")["sub"]

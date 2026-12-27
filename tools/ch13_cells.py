@@ -376,7 +376,7 @@ class AegisSession:
         return run_async(self._run(incident, response, waiting["invocation"]))
 
 def reset_lab_systems(incident: str):
-    """Lab only: put the simulated identity provider, firewall, and blackboard back where Chapter 8 found them."""
+    """Lab only: put the simulated identity provider, firewall, and blackboard back where Chapter 9 found them."""
     SimulatedIdentityProvider(graph_store)                    # sessions s-901 to s-904, active again
     trace = "trace-" + hashlib.sha256(incident.encode()).hexdigest()[:12]
     for sql in ("DELETE FROM firewall_blocks", "DELETE FROM executions WHERE trace_id = ?",

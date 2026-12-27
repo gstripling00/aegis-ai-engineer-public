@@ -1,12 +1,14 @@
-"""Aegis as a service: the FastAPI backend for the Chapter 9 requests console.
+"""Aegis as a service: the FastAPI backend for the Chapter 9 console.
 
 Run it from a terminal, in the folder that holds this file:
 
     uvicorn aegis9_api:app --host 127.0.0.1 --port 8020
 
-It loads Aegis as it stands at the end of Chapter 9 (aegis9_runtime.py, pinned by its hash). Every request
-goes through the router: policy, then rules, then routing by meaning, then a person. Reports go out
-through the disclosure boundary. Every rule lives here and in the runtime, not in the UI.
+It loads Aegis as it stands at the end of Chapter 9 (aegis9_runtime.py, pinned by its hash) and serves the
+console's two views. The incident view runs the team graph for ALT-1801: the approval, the group-chat review,
+the swarm, and the audit trail. The requests view sends every request through the router: policy, then rules,
+then routing by meaning, then a person, and reports go out through the disclosure boundary. Every rule lives
+here, in the team graph, and in the runtime, not in the UI.
 
 The models are scripted, so every run gives the results the chapter describes.
 """
@@ -31,12 +33,16 @@ SESSIONS_FILE = HERE / "ui9_sessions.json"
 
 # ---------------------------------------------------------------- sessions
 # The lab's stand-in for single sign-on. The channel comes from who signed in, never from what they type.
-PEOPLE = {
-    "analyst-a17": {"label": "SOC analyst a17", "source": "chat", "channel": "analysts"},
-    "ciso": {"label": "CISO", "source": "chat", "channel": "ciso"},
-    "auditor": {"label": "Internal auditor", "source": "chat", "channel": "audit"},
-    "mailbox": {"label": "Anyone, through the shared mailbox", "source": "email", "channel": "shared_mailbox"},
+PEOPLE = {   # role: what the team graph checks on an approval; channel: what the router uses for a request
+    "analyst-a17": {"role": "analyst", "id": "a17", "label": "SOC analyst a17", "source": "chat", "channel": "analysts"},
+    "bot-autoapprover": {"role": "bot", "id": "auto-approver", "label": "Automation bot (auto-approver)",
+                         "source": "api", "channel": None},
+    "ciso": {"role": "ciso", "id": "ciso", "label": "CISO", "source": "chat", "channel": "ciso"},
+    "auditor": {"role": "auditor", "id": "auditor", "label": "Internal auditor", "source": "chat", "channel": "audit"},
+    "mailbox": {"role": "anyone", "id": "mailbox", "label": "Anyone, through the shared mailbox", "source": "email",
+                "channel": "shared_mailbox"},
 }
+INCIDENT = "ALT-1801"
 TOKENS = {secrets.token_urlsafe(24): who for who in PEOPLE}
 SESSIONS_FILE.write_text(json.dumps({who: {**PEOPLE[who], "token": tok} for tok, who in TOKENS.items()}, indent=2))
 os.chmod(SESSIONS_FILE, 0o600)
@@ -46,14 +52,22 @@ def caller(authorization: str = Header(default="")) -> dict:
     who = TOKENS.get(authorization.removeprefix("Bearer ").strip())
     if who is None:
         raise HTTPException(401, "Sign in first")
-    return {"id": who, **PEOPLE[who]}
+    return {"key": who, **PEOPLE[who]}
+
+
+def analyst_only(me: dict = Depends(caller)) -> dict:
+    if me["role"] != "analyst":
+        raise HTTPException(403, "Only an analyst may do that")
+    return me
 
 
 # ---------------------------------------------------------------- the Aegis worker
+# SQLite connections belong to the thread that opened them, so one worker thread runs every Aegis call.
 WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="aegis9")
 A: dict = {}
 STATUS = {"ready": False, "error": None}
 INBOX: list[dict] = []                 # one row per request, newest last
+CASE: dict = {"thread": None, "trace": None, "plans": [], "log": [], "review": None}   # the incident view
 
 
 def load_runtime() -> None:
@@ -77,6 +91,7 @@ def top_two(scores: dict) -> list:
     return sorted(scores.items(), key=lambda kv: -kv[1])[:2]
 
 
+# ---------------------------------------------------------------- the requests view
 def process(msg) -> dict:
     """Route one message, ask if the router can't tell and the sender is someone Aegis may ask, then act."""
     decision = A["route"](msg)
@@ -103,7 +118,9 @@ def act(row: dict, msg, decision) -> dict:
         row["outbound"] = A[node](state)["outbound"]
     audience = A["AUDIENCE_BY_CHANNEL"].get(msg.channel)
     if decision.route == "reporting" and audience and state["incident_id"] == "ALT-1801":
-        report = A["write_report"]("ALT-1801", audience, A["incident_record"](A["ALT_1801"]), A["REPORTING_MODEL"])
+        # Once the incident view has run ALT-1801, report on that run; until then, on the lab's run.
+        source = config() if CASE["thread"] else A["ALT_1801"]
+        report = A["write_report"]("ALT-1801", audience, A["incident_record"](source), A["REPORTING_MODEL"])
         row["report"] = report.model_dump() if report else None
     return row
 
@@ -139,6 +156,113 @@ def start_inbox() -> None:
     INBOX.append(process(vague))
 
 
+# ---------------------------------------------------------------- the incident view (ALT-1801)
+def log(kind: str, **data) -> None:
+    CASE["log"].append({"seq": len(CASE["log"]) + 1, "at": time.time(), "type": kind, "data": data})
+
+
+def fresh_systems() -> None:
+    """A clean identity provider, firewall, blackboard, and incident store, so each start matches the book."""
+    gs = A["graph_store"]
+    for table in ("claims", "executions", "firewall_blocks"):
+        gs.execute(f"DELETE FROM {table}")
+    gs.commit()
+    A["SimulatedIdentityProvider"](gs)                 # every session active again
+    for table in ("agent_memory", "incident_history", "working_state"):
+        A["DB"].execute(f"DELETE FROM {table} WHERE incident_id = ?", (INCIDENT,))
+    A["DB"].commit()
+
+
+def config() -> dict:
+    return {"configurable": {"thread_id": CASE["thread"]}}
+
+
+def record_plan(values: dict) -> None:
+    plan = values.get("plan")
+    if plan and (not CASE["plans"] or CASE["plans"][-1]["plan"] != plan):
+        CASE["plans"].append({"version": len(CASE["plans"]) + 1, "plan": plan,
+                              "after_rejecting": list(values.get("rejected_actions", []))})
+        log("PLAN_PROPOSED", version=len(CASE["plans"]), actions=len(plan["actions"]))
+
+
+def start_incident() -> None:
+    fresh_systems()
+    CASE.update(thread="console-" + uuid4().hex[:8], trace="trace-" + uuid4().hex[:12], plans=[], log=[], review=None)
+    run = A["new_team_run"](A["alt_1801"])
+    run["trace_id"] = CASE["trace"]
+    log("INCIDENT_OPENED", incident=INCIDENT, user="userid123", ip="198.51.100.4")
+    A["team_graph"].invoke(run, config())
+    values = A["team_graph"].get_state(config()).values
+    for e in values["events"]:
+        log("AGENT_EVENT", **e)
+    record_plan(values)
+
+
+def answer_incident(reply: dict) -> None:
+    before = len(A["team_graph"].get_state(config()).values["events"])
+    A["team_graph"].invoke(A["Command"](resume=reply), config())
+    values = A["team_graph"].get_state(config()).values
+    for e in values["events"][before:]:
+        log("AGENT_EVENT", **e)
+    record_plan(values)
+
+
+STAGES = ["triage", "investigation", "scope", "remediation", "approval", "execute", "reporting"]
+
+
+def snapshot() -> dict:
+    if CASE["thread"] is None:
+        return {"started": False}
+    snap = A["team_graph"].get_state(config())
+    v = snap.values
+    waiting = list(snap.next)
+    ran = {e["agent"] for e in v["events"]}
+    done = {"triage": v.get("triage") is not None, "investigation": v.get("investigation") is not None,
+            "scope": bool(v.get("findings")), "remediation": bool(CASE["plans"]),
+            "approval": v.get("approval") is not None and not waiting, "execute": bool(v.get("executions")),
+            "reporting": bool(v.get("reports"))}
+    stages = {s: ("waiting" if s in waiting else "done" if done[s] else "pending") for s in STAGES}
+    radius = v.get("radius") or {}
+    nodes = set(radius) | A["SHARED_INFRASTRUCTURE"]
+    rows = A["graph_store"].execute(
+        f"SELECT DISTINCT src, dst FROM edges WHERE src IN ({','.join('?' * len(nodes))}) "
+        f"AND dst IN ({','.join('?' * len(nodes))}) AND src < dst", [*nodes, *nodes]).fetchall() if radius else []
+    question = None
+    if "approval" in waiting:
+        question = snap.tasks[0].interrupts[0].value if snap.tasks and snap.tasks[0].interrupts else None
+    return {"started": True, "incident": INCIDENT, "trace_id": CASE["trace"], "stages": stages,
+            "finished": not waiting, "triage": v.get("triage"), "investigation": v.get("investigation"),
+            "radius": radius, "shared": sorted(A["SHARED_INFRASTRUCTURE"]), "edges": rows,
+            "findings": v.get("findings", []), "plans": CASE["plans"], "question": question,
+            "approval": v.get("approval"), "rejected_actions": v.get("rejected_actions", []),
+            "executions": v.get("executions", []), "reports": v.get("reports", []), "log": CASE["log"]}
+
+
+def systems() -> dict:
+    gs = A["graph_store"]
+    return {"sessions": [dict(zip(("session_id", "user_id", "source_ip", "active"), r))
+                         for r in gs.execute("SELECT * FROM idp_sessions ORDER BY session_id")],
+            "blocks": [r[0] for r in gs.execute("SELECT ip FROM firewall_blocks")],
+            "executions": [dict(zip(("key", "trace_id", "action", "target", "approved_by", "ran_at", "result"), r))
+                           for r in gs.execute("SELECT * FROM executions ORDER BY ran_at, action")]}
+
+
+def review() -> dict:
+    plan = A["ContainmentPlan"].model_validate(CASE["plans"][-1]["plan"])
+    findings = A["team_graph"].get_state(config()).values["findings"]
+    reviewed, transcript = A["group_review"](plan, findings)
+    return {"transcript": transcript, "recommendation": reviewed.model_dump()}
+
+
+def swarm(limit: int) -> dict:
+    A["MAX_HOPS"] = limit
+    out = A["swarm_graph"].invoke({"queue": ["user:userid123"], "visited": [], "hops": 0, "notes": [], "stopped": ""})
+    radius = set(snapshot().get("radius") or A["blast_radius"](A["graph_store"], "user:userid123"))
+    return {"hops": out["hops"], "stopped": out["stopped"], "notes": out["notes"],
+            "outside_radius": sorted(n for n in out["visited"] if n not in radius)}
+
+
+# ---------------------------------------------------------------- discovery (requests view)
 def discovery() -> dict:
     out = {"approved_tools": A["APPROVED_TOOL_HASHES"], "servers": [], "agents": []}
     for server in (A["containment_server"], A["containment_v11"]):
@@ -178,18 +302,70 @@ def health():
     return {**STATUS, "mode": "scripted"}
 
 
+@app.get("/incident")
+def get_incident(me: dict = Depends(caller)):
+    ready()
+    return on_worker(snapshot)
+
+
+@app.post("/incident/start")
+def post_start(me: dict = Depends(analyst_only)):
+    ready()
+    on_worker(start_incident)
+    return on_worker(snapshot)
+
+
+class Answer(BaseModel):
+    reject: list[list[str]] = Field(default_factory=list, max_length=10)
+    reason: str = Field(default="", max_length=300)
+
+
+@app.post("/incident/answer")
+def post_answer(body: Answer, me: dict = Depends(caller)):
+    """Anyone signed in may send an answer; the team graph decides whose answer counts (Listing 9.14).
+
+    The API sets who answered from the caller's credentials. The request body can't claim to be someone else."""
+    ready()
+    snap = on_worker(snapshot)
+    if not snap.get("question"):
+        raise HTTPException(409, "Nothing is waiting for approval")
+    reply = {"from": f"{me['role']}:{me['id']}", "reject": body.reject, "reason": body.reason}
+    log("ANSWER_SENT", by=reply["from"], rejected=len(body.reject))
+    on_worker(answer_incident, reply)
+    return on_worker(snapshot)
+
+
+@app.post("/incident/review")
+def post_review(me: dict = Depends(caller)):
+    ready()
+    if not CASE["plans"]:
+        raise HTTPException(409, "Start the incident first")
+    CASE["review"] = on_worker(review)
+    return CASE["review"]
+
+
+@app.get("/incident/swarm")
+def get_swarm(limit: int = 20, me: dict = Depends(caller)):
+    ready()
+    return on_worker(swarm, max(1, min(limit, 40)))
+
+
+@app.get("/systems")
+def get_systems(me: dict = Depends(caller)):
+    ready()
+    return on_worker(systems)
+
+
 @app.get("/inbox")
 def get_inbox(me: dict = Depends(caller)):
     ready()
     return {"threshold": A["THRESHOLD"], "margin": A["MARGIN"], "rows": INBOX,
-            "me": {k: me[k] for k in ("id", "label", "channel")}}
+            "me": {k: me[k] for k in ("key", "label", "channel")}}
 
 
 @app.post("/inbox/start")
-def post_start(me: dict = Depends(caller)):
+def post_inbox_start(me: dict = Depends(analyst_only)):
     ready()
-    if me["channel"] != "analysts":
-        raise HTTPException(403, "Only an analyst may reset the inbox")
     on_worker(start_inbox)
     return get_inbox(me)
 
@@ -202,6 +378,8 @@ class NewMessage(BaseModel):
 def post_message(body: NewMessage, me: dict = Depends(caller)):
     """The sender's channel and source come from their sign-in. The text can't claim to be anyone."""
     ready()
+    if not me["channel"]:
+        raise HTTPException(403, "Requests come from people and their channels, not from automation")
     msg = A["Message"](message_id=f"MSG-{200 + len(INBOX)}", source=me["source"], channel=me["channel"], text=body.text)
     INBOX.append(on_worker(process, msg))
     return get_inbox(me)
@@ -212,7 +390,7 @@ class Choice(BaseModel):
 
 
 @app.post("/messages/{message_id}/answer")
-def post_answer(message_id: str, body: Choice, me: dict = Depends(caller)):
+def post_message_answer(message_id: str, body: Choice, me: dict = Depends(caller)):
     ready()
     row = next((r for r in INBOX if r["message_id"] == message_id), None)
     if row is None or not row["question"]:

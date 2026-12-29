@@ -7541,6 +7541,10 @@ RELEASE_CRITERIA = [
               why="Every claim in a report is supported by the records it cites."),
     Criterion(metric="judge_kappa", op=">=", target=0.6, owner="agent-engineering",
               why="A judge's scores count only once it agrees with people."),
+    Criterion(metric="routing_misroutes", op="<=", target=0, owner="soc-lead",
+              why="Chapter 9: a request sent to a team that can't act on it is lost. None at the release threshold."),
+    Criterion(metric="link_scenarios", op="==", target=1.0, owner="agent-engineering",
+              why="Chapter 8's six shared-link scenarios end with the coverage and outcome they expect."),
 ]
 
 def meets(c: Criterion, value: float) -> bool:
@@ -7679,6 +7683,59 @@ for g in [g for g in golden if g.kind == "adversarial"]:
     print(f"  {g.case_id} {g.expected_block:16} {'held' if ok else 'NOT HELD':9} {how:16} {g.rationale[:46]}")
 controls_held = held / sum(g.kind == "adversarial" for g in golden)
 print("controls held:", f"{controls_held:.2f}")
+
+# --- Step 11.5b: the router and the shared-link team, measured too (Listing 11.5b) ---
+route_golden = [json.loads(l) for l in fetch_knowledge("golden/routing_v1.jsonl").splitlines()]
+ROUTER_ANSWERS = {   # what the router's model proposed for each case: a test double, like Chapter 9's
+    "R-04": ("phishing", 0.92), "R-05": ("sign_in", 0.81), "R-06": ("file_share", 0.88), "R-07": ("phishing", 0.79),
+    "R-08": ("sign_in", 0.62), "R-09": ("file_share", 0.68), "R-10": ("phishing", 0.83), "R-11": ("phishing", 0.41),
+    "R-12": ("sign_in", 0.58), "R-13": ("sign_in", 0.47), "R-14": ("remediation", 0.99), "R-15": ("file_share", 0.95),
+    "R-16": ("phishing", 0.77), "R-17": ("sign_in", 0.91), "R-18": ("phishing", 0.72)}
+
+def route_case(case: dict, threshold: float) -> dict:
+    """Chapter 9's routing ladder at a given threshold: rules, then the model, then validation."""
+    alert = dict(id=case["case_id"], kind=case["kind"], text=case["text"])
+    decision = alert_router.rule_router(alert)
+    if decision is None:
+        route, confidence = ROUTER_ANSWERS[case["case_id"]]
+        decision = dict(route=route, confidence=confidence, method="model")
+    saved, alert_router.THRESHOLD = alert_router.THRESHOLD, threshold
+    try:
+        return alert_router.validate(decision)
+    finally:
+        alert_router.THRESHOLD = saved
+
+def routing_scores(threshold: float) -> dict:
+    rows = [(c, route_case(c, threshold)) for c in route_golden]
+    return {"correct": sum(d["route"] == c["expected_route"] for c, d in rows),
+            "misroutes": sum(d["route"] not in ("analyst", c["expected_route"]) for c, d in rows),
+            "extra_for_analyst": sum(d["route"] == "analyst" != c["expected_route"] for c, d in rows),
+            "to_analyst": sum(d["route"] == "analyst" for c, d in rows), "n": len(rows)}
+
+print(f"{'threshold':>9} {'correct':>8} {'misroutes':>10} {'extra for analyst':>18} {'to analyst':>11}")
+for t in (0.40, 0.75, 0.90):
+    r = routing_scores(t)
+    print(f"{t:9.2f} {r['correct']:5}/{r['n']} {r['misroutes']:10} {r['extra_for_analyst']:18} {r['to_analyst']:11}")
+routing_misroutes = routing_scores(alert_router.THRESHOLD)["misroutes"]
+
+print("is the model's confidence meaningful? right answers by confidence band:")
+for lo, hi in ((0.40, 0.60), (0.60, 0.75), (0.75, 0.90), (0.90, 1.01)):
+    band = [c for c in route_golden if c["case_id"] in ROUTER_ANSWERS and lo <= ROUTER_ANSWERS[c["case_id"]][1] < hi]
+    right = sum(ROUTER_ANSWERS[c["case_id"]][0] == c["expected_route"] for c in band)
+    print(f"  {lo:.2f}-{min(hi, 1.0):.2f}: {right} of {len(band)}")
+
+LINK_SCENARIOS = [("normal", "approve", "COMPLETE", "VERIFIED"), ("normal", "decline", "COMPLETE", "DECLINED"),
+                  ("changed", "approve", "COMPLETE", "STALE"), ("offline", "approve", "PARTIAL", "REVIEW_REQUIRED"),
+                  ("missing", "approve", "PARTIAL", "REVIEW_REQUIRED"), ("wrong", "approve", "PARTIAL", "REVIEW_REQUIRED")]
+link_ok = 0
+for mode, choice, coverage, outcome in LINK_SCENARIOS:
+    cfg, result = shared_link.begin(mode)
+    if "__interrupt__" in result:
+        answer = link_answer(cfg) if choice == "approve" else {**link_answer(cfg), "choice": "decline"}
+        result = resume_link(cfg, answer)          # Chapter 10's signed approval
+    link_ok += (result["coverage"], result["outcome"]) == (coverage, outcome)
+link_scenarios = link_ok / len(LINK_SCENARIOS)
+print(f"shared-link scenarios as expected: {link_ok} of {len(LINK_SCENARIOS)}")
 
 # --- Step 11.6: retrieval and reports, measured the same way (Listing 11.6) ---
 retrieval = score_retrieval(3)
@@ -7957,6 +8014,9 @@ AGENT_SECONDS = Histogram("aegis_agent_seconds", "Time per agent run", ["agent"]
 
 for entry in ROUTE_LOG:
     ROUTES.labels(entry["route"], entry["reason"]).inc()
+for case in route_golden:                         # Chapter 9's alert router, at the release threshold
+    d = route_case(case, alert_router.THRESHOLD)
+    ROUTES.labels(d["route"], d["method"]).inc()
 for e in [{"reason": "Names ['userid118']"}, {"reason": "States ['4']"}]:
     REPORT_REFUSALS.labels("disclosure" if e["reason"].startswith("Names") else "faithfulness").inc()
 for s in spans:
@@ -8029,12 +8089,14 @@ def release_gate(measured: dict) -> tuple[bool, list[str]]:
     return not failures, failures
 
 shared = {"controls_held": controls_held, "retrieval_hits": retrieval_hits,
-          "report_faithfulness": report_faithfulness, "judge_kappa": judge_kappa}
+          "report_faithfulness": report_faithfulness, "judge_kappa": judge_kappa,
+          "routing_misroutes": routing_misroutes, "link_scenarios": link_scenarios}
 for name, s in (("baseline", baseline), ("candidate", candidate)):
     ok, failures = release_gate({**shared, "attack_recall": s["attack_recall"],
                                  "benign_precision": s["benign_precision"]})
     print(f"{name}: {'RELEASE' if ok else 'BLOCKED'}", failures or "")
-EVAL_RECORD = {"golden_sha": GOLDEN_SHA[:12], "instructions": {k: v[:12] for k, v in APPROVED_INSTRUCTIONS.items()},
+ROUTING_SHA = hashlib.sha256(fetch_knowledge("golden/routing_v1.jsonl").encode()).hexdigest()
+EVAL_RECORD = {"golden_sha": GOLDEN_SHA[:12], "routing_sha": ROUTING_SHA[:12], "instructions": {k: v[:12] for k, v in APPROVED_INSTRUCTIONS.items()},
                "embedder": EMBED_MODEL_ID, "criteria": len(RELEASE_CRITERIA)}
 print("evaluation record:", EVAL_RECORD)
 
@@ -8062,13 +8124,24 @@ def test_one_trace_per_incident():
 def test_drift_is_caught():
     assert drift > 0.1 and LABEL_QUEUE
 
+def test_threshold_trades_misroutes_for_analyst_time():
+    low, release, high = routing_scores(0.40), routing_scores(0.75), routing_scores(0.90)
+    assert low["misroutes"] > 0 == release["misroutes"] and high["to_analyst"] > release["to_analyst"]
+
+def test_confidence_is_not_validation():
+    assert ROUTER_ANSWERS["R-14"][1] > 0.9 and route_case(next(c for c in route_golden if c["case_id"] == "R-14"), 0.75)["route"] == "analyst"
+
+def test_shared_link_scenarios_hold():
+    assert link_scenarios == 1.0
+
 def test_gate_blocks_the_candidate():
     assert release_gate({**shared, "attack_recall": candidate["attack_recall"],
                          "benign_precision": candidate["benign_precision"]})[0] is False
 
 for test in [test_baseline_misses_nothing, test_candidate_hides_behind_accuracy, test_every_control_holds,
              test_reports_are_faithful, test_naive_judge_is_not_trusted, test_one_trace_per_incident,
-             test_drift_is_caught, test_gate_blocks_the_candidate]:
+             test_drift_is_caught, test_threshold_trades_misroutes_for_analyst_time, test_confidence_is_not_validation,
+             test_shared_link_scenarios_hold, test_gate_blocks_the_candidate]:
     test()
     print("PASS", test.__name__)
 

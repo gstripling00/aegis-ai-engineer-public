@@ -34,7 +34,7 @@ REWRITES = [
 ]
 ASSETS = [  # repo files the labs fetch at run time (found by logging every request in an offline run)
     "data/ip_reputation.csv", "data/login_history.csv", "data/auth_events.csv", "data/users.csv",
-    "data/golden/retrieval_v1.jsonl", "data/golden/golden_v1.jsonl", "data/golden/golden_v1_1.jsonl", "data/golden/judge_calibration_v2.jsonl", "data/knowledge", "data/mailbox.csv", "data/route_examples.csv",
+    "data/golden/retrieval_v1.jsonl", "data/golden/golden_v1.jsonl", "data/golden/golden_v1_1.jsonl", "data/golden/routing_v1.jsonl", "data/golden/judge_calibration_v2.jsonl", "data/knowledge", "data/mailbox.csv", "data/route_examples.csv",
     "config/instructions/base.md", "config/instructions/triage.md", "config/instructions/investigation.md",
     "config/instructions/triage-5.0.0.md", "config/instructions/triage-5.1.0.md",
     "config/instructions/remediation.md", "config/instructions/reporting.md",

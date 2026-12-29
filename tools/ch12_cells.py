@@ -28,8 +28,10 @@ STABLE = Release(
             "remediation": "google/gemma-4-31B-it", "reporting": "google/gemma-4-E4B-it"},
     policies=dict(APPROVED_POLICIES),
     golden=GOLDEN_SHA,
-    routing={"threshold": THRESHOLD, "margin": MARGIN, "embedder": EMBED_MODEL_ID},
-    tools={"mcp": APPROVED_MCP_TOOLS, **{f"a2a:{u}": s for u, s in A2A_PARTNERS.items()}},
+    routing={"threshold": THRESHOLD, "margin": MARGIN, "embedder": EMBED_MODEL_ID,
+             "alert_threshold": alert_router.THRESHOLD, "alert_golden": ROUTING_SHA},   # Chapter 9's alert router
+    tools={"mcp": APPROVED_MCP_TOOLS, **{f"a2a:{u}": s for u, s in A2A_PARTNERS.items()},
+           **{f"card:{n}": d for n, d in APPROVED_CARDS.items()}},                    # Chapter 10's pinned cards
     state_schema=1,
     code="ghcr.io/gstripling00/aegis:12.1")
 
@@ -135,7 +137,10 @@ CI_SUITE = [   # Chapters 10 and 11's checks; in the repo, CI runs every chapter
     "test_personal_data_never_reaches_the_queue", "test_names_in_replies_prove_nothing",
     "test_policy_explains_its_refusals", "test_the_chain_detects_edits", "test_contained_agent_gets_no_token",
     "test_baseline_misses_nothing", "test_every_control_holds", "test_reports_are_faithful",
-    "test_naive_judge_is_not_trusted", "test_one_trace_per_incident", "test_drift_is_caught"]
+    "test_naive_judge_is_not_trusted", "test_one_trace_per_incident", "test_drift_is_caught",
+    "test_router_refuses_an_unregistered_route", "test_link_approval_needs_a_signed_token",
+    "test_a_changed_card_is_refused", "test_threshold_trades_misroutes_for_analyst_time",
+    "test_shared_link_scenarios_hold"]
 
 def ci_checks() -> tuple[bool, str]:
     """The regression tests, then Chapter 10's OPA policy tests."""
@@ -155,8 +160,9 @@ def gate(deployment: Deployment) -> tuple[bool, str]:
     tag = deployment.release.release_id.replace(".", "")
     with deployment.active():
         s = scores(run_golden(local_model, tag=tag))
+    misroutes = routing_scores(deployment.release.routing["alert_threshold"])["misroutes"]   # this release's threshold
     ok, failures = release_gate({**shared, "attack_recall": s["attack_recall"],
-                                 "benign_precision": s["benign_precision"]})
+                                 "benign_precision": s["benign_precision"], "routing_misroutes": misroutes})
     return ok, "RELEASE" if ok else "; ".join(f.split(" (")[0] for f in failures)
 
 def run_pipeline(deployment: Deployment, approvals: set[str]) -> list[tuple[str, bool, str]]:
@@ -176,8 +182,12 @@ def run_pipeline(deployment: Deployment, approvals: set[str]) -> list[tuple[str,
 R12_3 = STABLE.model_copy(update={"release_id": "r12.3", "code": "ghcr.io/gstripling00/aegis:12.3",
                                   "models": {**STABLE.models, "investigation": "google/gemma-4-E4B-it"}})
 DEPLOYMENTS["r12.3"] = Deployment(R12_3, SMALL)
+# A routing change: lower Chapter 9's alert threshold to 0.40 so fewer alerts wait for an analyst
+R12_3R = STABLE.model_copy(update={"release_id": "r12.3r", "routing": {**STABLE.routing, "alert_threshold": 0.40}})
+DEPLOYMENTS["r12.3r"] = Deployment(R12_3R, LARGE)
 pipeline_runs = {}
-for rid, approvals in (("r12.2", {"agent-owner", "soc-lead"}), ("r12.3", {"agent-engineering", "soc-lead"})):
+for rid, approvals in (("r12.2", {"agent-owner", "soc-lead"}), ("r12.3", {"agent-engineering", "soc-lead"}),
+                       ("r12.3r", {"agent-engineering"})):
     print(rid)
     pipeline_runs[rid] = run_pipeline(DEPLOYMENTS[rid], approvals)
     for stage, ok, note in pipeline_runs[rid]:
@@ -730,6 +740,25 @@ for name, ok in check_deploy(DEPLOY):
     print(f"  {'pass' if ok else 'FAIL'}  {name}")
 print("  services:", ", ".join(COMPOSE["services"]))
 
+# --- Step 12.8b: a shared-link approval survives a restart (Listing 12.8b) ---
+# Chapter 8 kept its checkpoints in memory, so a restart lost a paused approval. In production the same graph
+# checkpoints to the encrypted store, and the analyst's signed approval (Chapter 10) resumes it after a restart.
+LINK_RUN = {"configurable": {"thread_id": "link-A41"}, "recursion_limit": 20}
+link_durable = shared_link.g.compile(checkpointer=secure_saver)
+paused = link_durable.invoke({"event": shared_link.alert.copy(), "mode": "normal"}, LINK_RUN)
+print("paused for the analyst:", paused["__interrupt__"][0].value["action"], paused["__interrupt__"][0].value["target"])
+
+restarted = shared_link.g.compile(checkpointer=SqliteSaver(    # the service restarts: new connection, same key
+    sqlite3.connect(RUN_DB, check_same_thread=False), serde=serde))
+proposal = restarted.get_state(LINK_RUN).tasks[0].interrupts[0].value
+approval = tokens.issue("analyst07", "aegis-approval", "link:approve", ttl=600, plan=link_digest(proposal))
+claims = tokens.verify(approval, "aegis-approval", "link:approve")
+assert claims["plan"] == link_digest(proposal)                 # signed for this proposal, not another
+link_done = restarted.invoke(Command(resume="approve"), LINK_RUN)
+print("after the restart:", link_done["report"], "| approved by", claims["sub"])
+link_raw = b"".join(r[0] for r in run_store.execute("SELECT checkpoint FROM checkpoints WHERE thread_id = 'link-A41'"))
+print("disable_link readable in its checkpoint:", b"disable_link" in link_raw)
+
 # --- Check your work ---
 def test_manifest_pins_behavior():
     assert STABLE.digest() != R12_2.digest() and changed(STABLE, R12_2)["instructions"]
@@ -757,12 +786,20 @@ def test_cascade_is_cheapest_that_passes():
     assert chosen == "cascade" and results["cascade"]["usd_per_1000"] < results["all-31b"]["usd_per_1000"]
     assert not results["all-e4b"]["gate"]
 
+def test_routing_change_is_blocked_by_the_gate():
+    stage, ok, note = pipeline_runs["r12.3r"][-1]
+    assert (stage, ok) == ("gate", False) and "routing_misroutes" in note
+
+def test_link_approval_survives_a_restart():
+    assert link_done["report"] == "A41 | COMPLETE | VERIFIED" and link_raw and b"disable_link" not in link_raw
+
 def test_deploy_files_pass_their_checks():
     assert all(ok for _, ok in check_deploy(DEPLOY))
 
 for test in [test_manifest_pins_behavior, test_golden_changes_ship_alone, test_pipeline_blocks_the_cheaper_model,
              test_canary_rolls_back_and_promotes, test_checkpoints_are_encrypted,
              test_retention_purges_only_closed_runs, test_paused_runs_finish_where_they_started,
-             test_cascade_is_cheapest_that_passes, test_deploy_files_pass_their_checks]:
+             test_cascade_is_cheapest_that_passes, test_routing_change_is_blocked_by_the_gate,
+             test_link_approval_survives_a_restart, test_deploy_files_pass_their_checks]:
     test()
     print("PASS", test.__name__)

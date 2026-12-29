@@ -1,0 +1,12 @@
+{
+  "security-lead": {
+    "label": "Security lead",
+    "may_contain": true,
+    "token": "0L7PbY8MYpZSkT1i0Zq8U7HIjvwZaC3O"
+  },
+  "soc-lead": {
+    "label": "SOC lead",
+    "may_contain": false,
+    "token": "oR0BrIHTVnwR_EJGibKlhQL7rdE0aXVs"
+  }
+}

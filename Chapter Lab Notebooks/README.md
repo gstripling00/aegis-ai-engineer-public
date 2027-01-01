@@ -10,6 +10,11 @@ One notebook per chapter of *The Agentic AI Engineer Handbook*. Each lab runs on
 | `ch04_agent_context.ipynb` | 4. Engineering Agent Context |
 | `ch05_agent_memory.ipynb` | 5. Engineering Agent Memory |
 | `ch06_agentic_rag_langgraph.ipynb` | 6. Agentic RAG with LangGraph |
+| `ch07_planning_and_conversations.ipynb` | 7. Engineering Agent Planning and Conversations |
+| `Chapter_8_The_Shared_Link.ipynb` | 8. Engineering LLM-Based Multi-Agent Systems |
+| `Chapter_9_Routing_Alerts.ipynb` | 9. Engineering Routing in Multi-Agent Systems |
+
+The Chapter 8 and 9 labs are self-contained: they use test doubles for the agents and need only LangGraph.
 
 Everything is open source: Python, Pydantic, SQLite, LangGraph (Chapter 6), and Gemma served by Ollama. All data is synthetic.
 
@@ -27,6 +32,7 @@ From Chapter 6 on, each lab keeps its incident store in its own database file (`
 |---|---|
 | `chNN_*.ipynb` | The labs |
 | `start/` | Each lab's catch-up file |
+| `ui/` | The Chapter 7 analyst console (FastAPI and Streamlit) |
 | `data/` | Synthetic evidence: IP reputation, sign-in history, auth events, users, the knowledge library, closed incidents, and the labeled retrieval questions |
 | `config/` | The governed instruction files and skills, approved by hash in the labs |
 
